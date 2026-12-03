@@ -19,11 +19,6 @@
 
 package com.barq.focus.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,11 +54,6 @@ import com.barq.focus.data.Moment
 import com.barq.focus.data.support
 import com.barq.focus.data.tr
 import com.barq.focus.data.trf
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -120,7 +110,14 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.ui.text.style.TextOverflow
+import com.barq.focus.data.FocusPlannerDatabase
+import com.barq.focus.data.PlannerEngine
+import com.barq.focus.data.PlannerLogic
+import com.barq.focus.data.TaskStatus
 import com.barq.focus.ui.theme.FocusBrandFont
+import com.barq.focus.ui.theme.neonBoxModifier
 
 fun typeLabel(t: CardType) = tr(when (t) { CardType.STUDY -> "Study"; CardType.TREAT -> "Treat"; CardType.FREE -> "Free" })
 
@@ -132,6 +129,10 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
     LifecycleResumeEffect(Unit) { rev++; onPauseOrDispose {} }
 
     var cards by remember(rev) { mutableStateOf(store.also { it.rollover() }.cards()) }
+    val todayIso = remember(rev) { PlannerLogic.todayIso(startHour = store.dayStartHour) }
+    val plannerDb = remember { FocusPlannerDatabase.get(ctx) }
+    val todayPlanned by plannerDb.scheduledTasks().observeForDate(todayIso).collectAsState(initial = emptyList())
+    val backlogPlanned by plannerDb.scheduledTasks().observeBacklog().collectAsState(initial = emptyList())
     val setupOk = remember(rev) { Perms.ready(ctx) && Perms.accessibility(ctx) }
     val running = remember(rev) { cards.firstOrNull { it.id == store.activeCardId } }
     val (done, total) = remember(rev, cards) { store.progress(cards) }
@@ -146,6 +147,10 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
     val lightStreak = remember(rev) { Game.lightStreak(store) }
     val xp = remember(rev) { Game.xp(store) }
     LaunchedEffect(rev) {
+        withContext(Dispatchers.IO) {
+            PlannerEngine.runRollover(ctx, todayIso)
+        }
+        cards = store.cards()
         val got = withContext(Dispatchers.IO) { Game.evaluate(ctx, store) }
         if (got.isNotEmpty()) fresh = got
     }
@@ -184,7 +189,7 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
         Column(Modifier.padding(pad).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy((look?.spacingDp ?: 12).dp)) {
             HomeHeader(
                 name = userName, onName = { nameDialog = true },
-                onLayouts = { showLayouts = true }, onNotes = { go("notes") }, onLibrary = { go("pdfs") }, onMore = { menu = true }
+                onCalendar = { go("calendar") }, onLayouts = { showLayouts = true }, onNotes = { go("notes") }, onLibrary = { go("pdfs") }, onMore = { menu = true }
             )
             if (!setupOk) {
                 Card(
@@ -199,7 +204,12 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
             }
             greeting?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)) }
             // the one thing to do next: keep going with the running timer, or start the first subject that still has something to do
-            val next = running ?: cards.firstOrNull { it.type == CardType.STUDY && it.dayItems.any { i -> !i.done } }
+            val next = running ?: cards.firstOrNull { c ->
+                c.type == CardType.STUDY && (
+                    c.dayItems.any { i -> !i.done } ||
+                        todayPlanned.any { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.subject.equals(c.title, true) }
+                    )
+            }
             next?.let { n ->
                 val label = if (running != null) trf("Continue: %s", n.title) else trf("Start: %s", n.title)
                 val go1 = { if (running != null) onOpen(n) else open(n) }
@@ -209,13 +219,15 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
                     Alerts.stop(); TimerAlarm.reschedule(ctx, store); Notifier.syncTimer(ctx, store); FocusWidgets.refresh(ctx, true)
                     open(n)
                 }
-                val shape = RoundedCornerShape((look?.buttonRadius ?: 20).dp)
+                val btnRadius = look?.buttonRadius ?: 20
+                val shape = RoundedCornerShape(btnRadius.dp)
                 val btnHeight = if (look?.homePrimaryAction == "normal") 48.dp else 56.dp
                 val txt: @Composable () -> Unit = {
                     Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     val mod = Modifier.weight(1f).heightIn(min = btnHeight)
+                        .then(neonBoxModifier(Color(n.color), cornerDp = btnRadius.dp, glow = running != null, pulsing = running != null))
                     if (look?.homePrimaryAction == "subtle") FilledTonalButton(onClick = go1, modifier = mod, shape = shape) { txt() }
                     else Button(onClick = go1, modifier = mod, shape = shape) { txt() }
                     if (running == null) {
@@ -238,7 +250,13 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
                 var moreOpen by remember { mutableStateOf(false) }
                 val lvl = Game.level(xp)
                 val shields = store.streakShields
-                Card(Modifier.fillMaxWidth().clickable { go("log") }, shape = RoundedCornerShape(22.dp)) {
+                Card(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(neonBoxModifier(MaterialTheme.colorScheme.primary, cornerDp = 22.dp, glow = false))
+                        .clickable { go("log") },
+                    shape = RoundedCornerShape(22.dp)
+                ) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -271,6 +289,9 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
                             StatChip(Icons.Rounded.Smartphone, "$swipes")
                             StatChip(Icons.Rounded.LocalFireDepartment, "$workStreak")
                             if (shields > 0) StatChip(Icons.Rounded.Shield, "$shields")
+                            if (backlogPlanned.isNotEmpty()) {
+                                StatChip(Icons.Default.CalendarMonth, trf("Pool %d", backlogPlanned.size))
+                            }
                             StatChip(Icons.Rounded.WorkspacePremium, trf("Lv %d · %d%% Piggy", lvl, Game.interestPct(lvl)))
                         }
                         if (moreOpen) {
@@ -302,7 +323,10 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
             HomeCards(
                 layout = layoutId, cards = cards, spentMin = { store.spent(it.id) / 60_000 },
                 onOpen = { open(it) }, onMenu = { cardMenu = it }, onAdd = { showAddMenu = true },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                plannedFor = { c ->
+                    todayPlanned.filter { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.subject.equals(c.title, ignoreCase = true) }
+                }
             )
         }
     }
@@ -436,48 +460,32 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
     }
 }
 
-private fun Modifier.neon(color: Color, pulse: State<Float>): Modifier = this.drawBehind {
-    val p = pulse.value
-    val corner = 24.dp.toPx()
-    val reach = 14.dp.toPx()
-    val steps = 6
-    for (i in steps downTo 1) {
-        val d = reach * i / steps
-        drawRoundRect(
-            color = color.copy(alpha = (0.33f * p * (1f - (i - 1f) / steps)).coerceIn(0f, 1f)),
-            topLeft = Offset(-d, -d),
-            size = Size(size.width + 2 * d, size.height + 2 * d),
-            cornerRadius = CornerRadius(corner + d),
-            style = Stroke(width = reach / steps + 1f)
-        )
-    }
-    drawRoundRect(color = color.copy(alpha = p), size = size, cornerRadius = CornerRadius(corner), style = Stroke(2.dp.toPx()))
-}
-
-@Composable
-private fun glowModifier(color: Color, on: Boolean): Modifier {
-    if (!on) return Modifier
-    val pulse = rememberInfiniteTransition(label = "glow").animateFloat(
-        initialValue = 0.55f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "pulse"
-    )
-    return Modifier.neon(color, pulse)
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun CardTile(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: () -> Unit) {
+internal fun CardTile(
+    c: FocusCard,
+    spentMin: Long,
+    plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity> = emptyList(),
+    onClick: () -> Unit,
+    onLong: () -> Unit
+) {
     val col = Color(c.color)
-    val t = c.dayItems.size
-    val d = c.dayItems.count { it.done }
+    val legacyTotal = c.dayItems.size
+    val legacyDone = c.dayItems.count { it.done }
+    val t = if (legacyTotal == 0 && plannedOpen.isNotEmpty()) plannedOpen.size else legacyTotal
+    val d = if (legacyTotal == 0 && plannedOpen.isNotEmpty()) 0 else legacyDone
     val left = t - d
+    val activeTask = plannedOpen.firstOrNull { it.status == TaskStatus.ACTIVE }?.task
+        ?: plannedOpen.firstOrNull()?.task
+        ?: c.dayItems.firstOrNull { !it.done }?.text
     val glow = c.type == CardType.STUDY && left > 0
     val timeText = if (spentMin > 0) fmtMin(spentMin) else ""
+    val cornerDp = 24.dp
     Column(
         Modifier.fillMaxWidth().height(136.dp)
-            .then(glowModifier(col, glow))
-            .clip(RoundedCornerShape(24.dp))
-            .background(col.copy(alpha = 0.18f))
+            .then(neonBoxModifier(col, cornerDp = cornerDp, glow = glow, pulsing = glow))
+            .clip(RoundedCornerShape(cornerDp))
+            .background(col.copy(alpha = if (AppTheme.isNeonOled) 0.14f else 0.18f))
             .combinedClickable(onClick = onClick, onLongClick = onLong)
             .padding(16.dp),
         verticalArrangement = Arrangement.SpaceBetween
@@ -485,7 +493,7 @@ internal fun CardTile(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong:
         Text(
             c.title, Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
-            textAlign = TextAlign.Start, maxLines = 1
+            textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (c.type == CardType.STUDY) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -495,11 +503,20 @@ internal fun CardTile(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong:
                         Icon(Icons.Rounded.CheckCircle, null, tint = col, modifier = Modifier.size(18.dp))
                         Text(tr("Plate cleared"), fontWeight = FontWeight.Bold, color = col, style = MaterialTheme.typography.titleMedium)
                     }
-                    else -> Row(verticalAlignment = Alignment.Bottom) {
-                        Text("$left", fontSize = 36.sp, fontWeight = FontWeight.Bold, color = col)
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "  " + trf("left of %d", t), style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1, softWrap = false, modifier = Modifier.padding(bottom = 6.dp)
+                            activeTask ?: "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = col,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (left > 1) Text(
+                            trf("+%d in queue", left - 1),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                 }
@@ -617,6 +634,7 @@ private fun fmtMin(m: Long) = if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
 @Composable
 private fun HomeMenuPanel(side: Int, onDismiss: () -> Unit, go: (String) -> Unit) {
     val items = listOf(
+        Triple("calendar", Icons.Default.CalendarMonth, "Calendar & Daily Path"),
         Triple("music", Icons.Default.LibraryMusic, "Music"),
         Triple("games", Icons.Default.SportsEsports, "Games"),
         Triple("trophies", Icons.Default.Star, "Trophies"),
@@ -692,7 +710,7 @@ private fun HomeMenuPanel(side: Int, onDismiss: () -> Unit, go: (String) -> Unit
 
 /** A slim one-line header: "Welcome back, name" (tap the name to change it) and the few icons that used to fill the top bar. */
 @Composable
-private fun HomeHeader(name: String, onName: () -> Unit, onLayouts: () -> Unit, onNotes: () -> Unit, onLibrary: () -> Unit, onMore: () -> Unit) {
+private fun HomeHeader(name: String, onName: () -> Unit, onCalendar: () -> Unit, onLayouts: () -> Unit, onNotes: () -> Unit, onLibrary: () -> Unit, onMore: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             if (name.isBlank()) tr("Welcome back") else trf("Welcome back, %s", name),
@@ -700,10 +718,11 @@ private fun HomeHeader(name: String, onName: () -> Unit, onLayouts: () -> Unit, 
             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = onName).padding(horizontal = 6.dp, vertical = 8.dp)
         )
-        IconButton(onClick = onLayouts, Modifier.size(40.dp)) { Icon(Icons.Default.ViewModule, "Layout", Modifier.size(22.dp)) }
-        IconButton(onClick = onNotes, Modifier.size(40.dp)) { Icon(Icons.Default.Description, "Notes", Modifier.size(22.dp)) }
-        IconButton(onClick = onLibrary, Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Filled.MenuBook, "Library", Modifier.size(22.dp)) }
-        IconButton(onClick = onMore, Modifier.size(40.dp)) { Icon(Icons.Default.MoreVert, "More", Modifier.size(22.dp)) }
+        IconButton(onClick = onCalendar, Modifier.size(38.dp)) { Icon(Icons.Default.CalendarMonth, "Calendar", Modifier.size(21.dp)) }
+        IconButton(onClick = onLayouts, Modifier.size(38.dp)) { Icon(Icons.Default.ViewModule, "Layout", Modifier.size(21.dp)) }
+        IconButton(onClick = onNotes, Modifier.size(38.dp)) { Icon(Icons.Default.Description, "Notes", Modifier.size(21.dp)) }
+        IconButton(onClick = onLibrary, Modifier.size(38.dp)) { Icon(Icons.AutoMirrored.Filled.MenuBook, "Library", Modifier.size(21.dp)) }
+        IconButton(onClick = onMore, Modifier.size(38.dp)) { Icon(Icons.Default.MoreVert, "More", Modifier.size(21.dp)) }
     }
 }
 

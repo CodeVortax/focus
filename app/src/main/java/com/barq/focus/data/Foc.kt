@@ -27,18 +27,48 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * .foc / .fcs: one container, the HEADER decides what it is.
+ * .foc / .fcs v2: one container, the HEADER decides what it is.
  *  - binary header: video/audio -> treat card, %PDF -> library
- *  - JSON with {"focus": "today" | "config" | "notes" | "lang"} -> applied accordingly
+ *  - JSON with {"focus": "today" | "plan" | "config" | "notes" | "lang"} -> applied accordingly
  */
 object Foc {
-    enum class Kind { TODAY, CONFIG, NOTES, LANG, MEDIA, PDF, UNKNOWN }
+    enum class Kind { TODAY, PLAN, CONFIG, NOTES, LANG, MEDIA, PDF, UNKNOWN }
 
-    private val PALETTE = listOf(0xFF34A853, 0xFF4285F4, 0xFFEA4335, 0xFFFBBC04).map { it.toInt() }
+    private val PALETTE = listOf(0xFF00E5FF, 0xFF34A853, 0xFF4285F4, 0xFFB388FF).map { it.toInt() }
+
+    data class ParsedHabitAnchor(
+        val title: String,
+        val timeHm: String,
+        val daysMask: Int,
+        val date: String,
+        val ttsPrompt: String,
+        val audioUri: String,
+        val minutes: Int,
+        val reward: Int,
+    )
+
+    data class ParsedTodaySubject(
+        val name: String,
+        val minutes: Int,
+        val reward: Int,
+        val colorHex: String,
+        val tasks: List<String>,
+        val queue: List<String>,
+    )
+
+    data class ParsedPlan(
+        val replace: Boolean,
+        val recurring: List<RecurringRuleEntity>,
+        val scheduled: List<ScheduledTaskEntity>,
+        val habitAnchors: List<ParsedHabitAnchor>,
+        val freeDays: List<String>,
+    )
 
     fun sniffBytes(b: ByteArray): Kind {
         fun s(off: Int, str: String) = b.size >= off + str.length && String(b, off, str.length, Charsets.ISO_8859_1) == str
@@ -53,12 +83,13 @@ object Foc {
     }
 
     fun kindOfText(t: String): Kind {
-        val s = t.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        val s = stripCodeFence(t).trimStart('\uFEFF', ' ', '\n', '\r', '\t')
         if (!s.startsWith("{")) return Kind.UNKNOWN
         return try {
             val o = JSONObject(s)
             when (o.optString("focus")) {
                 "today" -> Kind.TODAY
+                "plan" -> Kind.PLAN
                 "config" -> Kind.CONFIG
                 "notes" -> Kind.NOTES
                 "lang" -> Kind.LANG
@@ -67,16 +98,152 @@ object Foc {
         } catch (_: Exception) { Kind.UNKNOWN }
     }
 
+    private fun stripCodeFence(raw: String): String {
+        val t = raw.trim()
+        if (!t.startsWith("```")) return t
+        val firstNl = t.indexOf('\n')
+        val body = if (firstNl >= 0) t.substring(firstNl + 1) else t.removePrefix("```json").removePrefix("```")
+        return body.removeSuffix("```").trim()
+    }
+
+    // ---------------------------------------------------------------- pure JSON helpers (JVM testable)
+    fun parseDaysArray(arr: JSONArray?): Int {
+        if (arr == null) return 0
+        val tokens = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        return PlannerLogic.parseDaysMask(tokens)
+    }
+
+    fun parseTodaySubjects(o: JSONObject): List<ParsedTodaySubject> {
+        val subs = o.optJSONArray("subjects") ?: return emptyList()
+        val out = ArrayList<ParsedTodaySubject>(subs.length())
+        for (i in 0 until subs.length()) {
+            val s = subs.optJSONObject(i) ?: continue
+            val name = s.optString("name").trim()
+            if (name.isEmpty()) continue
+            val tl = s.optJSONArray("tasks")
+            val ql = s.optJSONArray("queue")
+            val tasks = if (tl != null) (0 until tl.length()).map { tl.optString(it).trim() }.filter { it.isNotEmpty() } else emptyList()
+            val queue = if (ql != null) (0 until ql.length()).map { ql.optString(it).trim() }.filter { it.isNotEmpty() } else emptyList()
+            out += ParsedTodaySubject(
+                name = name,
+                minutes = s.optInt("minutes", 60).coerceIn(5, 600),
+                reward = s.optInt("reward", 10).coerceIn(0, 600),
+                colorHex = s.optString("color", ""),
+                tasks = tasks,
+                queue = queue,
+            )
+        }
+        return out
+    }
+
+    fun parseHabitAnchors(arr: JSONArray?): List<ParsedHabitAnchor> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<ParsedHabitAnchor>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val title = o.optString("title", o.optString("task")).trim()
+            val time = o.optString("time", o.optString("at")).trim()
+            if (title.isEmpty()) continue
+            out += ParsedHabitAnchor(
+                title = title,
+                timeHm = if (PlannerLogic.parseHmMinutes(time) != null) time else "",
+                daysMask = parseDaysArray(o.optJSONArray("days")),
+                date = o.optString("date").trim().takeIf { PlannerLogic.parseDate(it) != null } ?: "",
+                ttsPrompt = o.optString("tts").trim(),
+                audioUri = o.optString("audioUri", o.optString("audio")).trim(),
+                minutes = o.optInt("minutes", 15).coerceIn(5, 240),
+                reward = o.optInt("reward", 5).coerceIn(0, 120),
+            )
+        }
+        return out
+    }
+
+    fun parsePlanJson(o: JSONObject): ParsedPlan {
+        val recurring = ArrayList<RecurringRuleEntity>()
+        val recArr = o.optJSONArray("recurring")
+        if (recArr != null) {
+            for (i in 0 until recArr.length()) {
+                val r = recArr.optJSONObject(i) ?: continue
+                val subject = r.optString("subject").trim()
+                val task = r.optString("task").trim()
+                if (subject.isEmpty() || task.isEmpty()) continue
+                val mask = parseDaysArray(r.optJSONArray("days"))
+                val rawKind = r.optString("kind", RuleKind.STUDY).uppercase(java.util.Locale.US)
+                val kind = when (rawKind) {
+                    RuleKind.FIXED -> RuleKind.FIXED
+                    RuleKind.HABIT -> RuleKind.HABIT
+                    else -> RuleKind.STUDY
+                }
+                val hm = r.optString("time").trim().takeIf { PlannerLogic.parseHmMinutes(it) != null } ?: ""
+                recurring += RecurringRuleEntity(
+                    subject = subject,
+                    daysCsv = PlannerLogic.maskToCsv(mask),
+                    daysMask = mask,
+                    task = task,
+                    minutes = r.optInt("minutes", 60).coerceIn(5, 600),
+                    reward = r.optInt("reward", 10).coerceIn(0, 600),
+                    timeHm = hm,
+                    bufferMin = r.optInt("buffer", 0).coerceIn(0, 180),
+                    kind = kind,
+                    ttsPrompt = r.optString("tts").trim(),
+                    audioUri = r.optString("audioUri", r.optString("audio")).trim(),
+                    enabled = r.optBoolean("enabled", true),
+                )
+            }
+        }
+
+        val scheduled = ArrayList<ScheduledTaskEntity>()
+        val schArr = o.optJSONArray("scheduled")
+        if (schArr != null) {
+            for (i in 0 until schArr.length()) {
+                val t = schArr.optJSONObject(i) ?: continue
+                val date = t.optString("date").trim()
+                val subject = t.optString("subject").trim()
+                val task = t.optString("task").trim()
+                if (PlannerLogic.parseDate(date) == null || subject.isEmpty() || task.isEmpty()) continue
+                val hm = t.optString("time").trim().takeIf { PlannerLogic.parseHmMinutes(it) != null } ?: ""
+                scheduled += ScheduledTaskEntity(
+                    date = date,
+                    subject = subject,
+                    task = task,
+                    minutes = t.optInt("minutes", 60).coerceIn(5, 600),
+                    reward = t.optInt("reward", 10).coerceIn(0, 600),
+                    timeHm = hm,
+                    bufferMin = t.optInt("buffer", 0).coerceIn(0, 180),
+                    status = TaskStatus.QUEUED,
+                    isHabitAnchor = t.optBoolean("habit", false),
+                    ttsPrompt = t.optString("tts").trim(),
+                    audioUri = t.optString("audioUri", t.optString("audio")).trim(),
+                    sortOrder = i,
+                )
+            }
+        }
+
+        val anchors = parseHabitAnchors(o.optJSONArray("habit_anchors"))
+        val freeDays = o.optJSONArray("free_days")?.let { a ->
+            (0 until a.length()).map { a.optString(it).trim() }.filter { PlannerLogic.parseDate(it) != null }
+        } ?: emptyList()
+
+        return ParsedPlan(
+            replace = o.optBoolean("replace", false),
+            recurring = recurring,
+            scheduled = scheduled,
+            habitAnchors = anchors,
+            freeDays = freeDays,
+        )
+    }
+
     // ---------------------------------------------------------------- import
     fun applyText(ctx: Context, raw: String): String {
-        val text = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val text = stripCodeFence(raw).trimStart('\uFEFF')
         return try {
             when (kindOfText(text)) {
-                Kind.TODAY -> applyToday(ctx, JSONObject(text.trimStart('\uFEFF')), "today")
-                Kind.CONFIG -> applyConfig(ctx, JSONObject(text.trimStart('\uFEFF')))
-                Kind.NOTES -> trf("Imported %d notes", NotesDb.get(ctx).importJson(text.trimStart('\uFEFF')))
-                Kind.LANG -> applyLang(ctx, JSONObject(text.trimStart('\uFEFF')))
-                else -> tr("Not a Focus file. It must be JSON with a \"focus\" header (today, config, notes or lang).")
+                Kind.TODAY -> applyToday(ctx, JSONObject(text), "today")
+                Kind.PLAN -> applyPlan(ctx, JSONObject(text))
+                Kind.CONFIG -> applyConfig(ctx, JSONObject(text))
+                Kind.NOTES -> trf("Imported %d notes", NotesDb.get(ctx).importJson(text))
+                Kind.LANG -> applyLang(ctx, JSONObject(text))
+                else -> tr("Not a Focus file. It must be JSON with a \"focus\" header (today, plan, config, notes or lang).")
             }
         } catch (e: Exception) {
             trf("Could not read it: %s", e.message ?: "?")
@@ -131,33 +298,36 @@ object Foc {
     private fun parseColor(s: String, def: Int): Int =
         try { android.graphics.Color.parseColor(s) } catch (_: Exception) { def }
 
-    private fun parseHm(s: String): Int? {
-        val p = s.trim().split(":")
-        if (p.size != 2) return null
-        val h = p[0].toIntOrNull() ?: return null
-        val m = p[1].toIntOrNull() ?: return null
-        return if (h in 0..23 && m in 0..59) h * 60 + m else null
-    }
+    private fun parseHm(s: String): Int? = PlannerLogic.parseHmMinutes(s)
 
-    private fun applyBlocks(ctx: Context, arr: JSONArray?): Int {
+    private fun applyBlocks(ctx: Context, arr: JSONArray?, replace: Boolean = false): Int {
         if (arr == null) return 0
         val store = Store(ctx)
         val out = ArrayList<Block>()
         for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
+            val o = arr.optJSONObject(i) ?: continue
             val s = parseHm(o.optString("from")) ?: continue
             val e = parseHm(o.optString("to")) ?: continue
             val allow = HashSet<String>()
-            o.optJSONArray("allow")?.let { a -> for (k in 0 until a.length()) allow.addAll(Apps.resolve(ctx, a.getString(k))) }
+            o.optJSONArray("allow")?.let { a -> for (k in 0 until a.length()) allow.addAll(Apps.resolve(ctx, a.optString(k))) }
             val lock = o.optBoolean("lock", false)
+            val daysMask = parseDaysArray(o.optJSONArray("days"))
+            val date = o.optString("date").trim().takeIf { PlannerLogic.parseDate(it) != null } ?: ""
             out.add(
                 Block(
-                    System.currentTimeMillis() + i, o.optString("name", "Block"), s, e, lock, o.optBoolean("strict", false),
-                    if (lock && allow.isEmpty()) Apps.defaultAllowed(ctx) else allow
+                    id = System.currentTimeMillis() + i,
+                    name = o.optString("name", "Block"),
+                    startMin = s,
+                    endMin = e,
+                    lock = lock,
+                    strict = o.optBoolean("strict", false),
+                    allowed = if (lock && allow.isEmpty()) Apps.defaultAllowed(ctx) else allow,
+                    daysMask = daysMask,
+                    date = date,
                 )
             )
         }
-        store.saveBlocks(store.blocks() + out)
+        store.saveBlocks(if (replace) out else store.blocks() + out)
         return out.size
     }
 
@@ -166,53 +336,202 @@ object Foc {
         val cards = store.cards().toMutableList()
         var newCards = 0
         var tasks = 0
-        val subs = o.optJSONArray("subjects") ?: JSONArray()
-        for (i in 0 until subs.length()) {
-            val s = subs.getJSONObject(i)
-            val name = s.optString("name").trim()
-            if (name.isEmpty()) continue
-            val tl = s.optJSONArray("tasks") ?: JSONArray()
-            val newItems = (0 until tl.length()).map { tl.optString(it).trim() }.filter { it.isNotEmpty() }
-            val idx = cards.indexOfFirst { it.type == CardType.STUDY && it.title.equals(name, true) }
+        var queuedTotal = 0
+        val parsedSubjects = parseTodaySubjects(o)
+        val todayIso = PlannerLogic.todayIso()
+
+        for ((i, sub) in parsedSubjects.withIndex()) {
+            val allSubjTasks = sub.tasks.ifEmpty { sub.queue.take(1) }
+            val idx = cards.indexOfFirst { it.type == CardType.STUDY && it.title.equals(sub.name, true) }
             if (idx >= 0) {
                 val c = cards[idx]
                 val base = if (o.optBoolean("replace", false)) emptyList() else c.items
                 val have = base.map { it.text.lowercase() }.toSet()
-                val add = newItems.filter { it.lowercase() !in have }.map { Item(it, false) }
-                cards[idx] = c.copy(items = base + add, minutes = s.optInt("minutes", c.minutes), reward = s.optInt("reward", c.reward))
+                val add = allSubjTasks.filter { it.lowercase() !in have }.map { Item(it, false) }
+                cards[idx] = c.copy(items = base + add, minutes = sub.minutes, reward = sub.reward)
                 tasks += add.size
             } else {
                 cards.add(
                     FocusCard(
-                        System.currentTimeMillis() + i, name, CardType.STUDY,
-                        parseColor(s.optString("color"), PALETTE[cards.size % 4]), s.optInt("minutes", 60),
-                        newItems.map { Item(it, false) }, reward = s.optInt("reward", 10)
+                        System.currentTimeMillis() + i, sub.name, CardType.STUDY,
+                        parseColor(sub.colorHex, PALETTE[cards.size % 4]), sub.minutes,
+                        allSubjTasks.map { Item(it, false) }, reward = sub.reward
                     )
                 )
-                newCards++; tasks += newItems.size
+                newCards++; tasks += allSubjTasks.size
             }
         }
         store.saveCards(cards)
-        val blocks = applyBlocks(ctx, o.optJSONArray("blocks"))
+
+        // Stage primary + background queue items + habit anchors into Room so One-Task Plate tracks them seamlessly.
+        val anchors = parseHabitAnchors(o.optJSONArray("habit_anchors"))
+        runBlocking(Dispatchers.IO) {
+            val db = FocusPlannerDatabase.get(ctx)
+            val dao = db.scheduledTasks()
+            for (sub in parsedSubjects) {
+                val combined = (sub.tasks + sub.queue).distinctBy { it.lowercase() }
+                if (combined.isEmpty()) continue
+                val existingOpen = dao.getOpenForSubject(todayIso, sub.name).filter { !it.isHabitAnchor }
+                var hasActive = existingOpen.any { it.status == TaskStatus.ACTIVE }
+                for ((idxOrder, label) in combined.withIndex()) {
+                    if (dao.existsBySubjectAndTask(todayIso, sub.name, label)) continue
+                    val status = if (!hasActive) {
+                        hasActive = true
+                        TaskStatus.ACTIVE
+                    } else {
+                        queuedTotal++
+                        TaskStatus.QUEUED
+                    }
+                    dao.upsert(
+                        ScheduledTaskEntity(
+                            date = todayIso,
+                            subject = sub.name,
+                            task = label,
+                            minutes = sub.minutes,
+                            reward = sub.reward,
+                            status = status,
+                            sortOrder = existingOpen.size + idxOrder,
+                        )
+                    )
+                }
+            }
+            for (h in anchors) {
+                val useDate = h.date.ifBlank { todayIso }
+                if (!dao.existsBySubjectAndTask(useDate, "Habit", h.title)) {
+                    dao.upsert(
+                        ScheduledTaskEntity(
+                            date = useDate,
+                            subject = "Habit",
+                            task = h.title,
+                            minutes = h.minutes,
+                            reward = h.reward,
+                            timeHm = h.timeHm,
+                            status = TaskStatus.QUEUED,
+                            isHabitAnchor = true,
+                            ttsPrompt = h.ttsPrompt,
+                            audioUri = h.audioUri,
+                            sortOrder = PlannerLogic.parseHmMinutes(h.timeHm) ?: 0,
+                        )
+                    )
+                }
+            }
+            PlannerEngine.scheduleHabitAnchorsForToday(ctx, todayIso, dao.getForDate(todayIso))
+        }
+
+        val blocks = applyBlocks(ctx, o.optJSONArray("blocks"), o.optBoolean("replace", false))
         var notes = 0
         val na = o.optJSONArray("notes")
         if (na != null) {
             val db = NotesDb.get(ctx)
             for (i in 0 until na.length()) {
-                val n = na.getJSONObject(i)
+                val n = na.optJSONObject(i) ?: continue
                 val cl = n.optJSONArray("checklist")
-                val labels = n.optJSONArray("labels")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+                val labels = n.optJSONArray("labels")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
                 db.save(
                     Note(
                         type = if (cl != null) 1 else 0, title = n.optString("title"), body = n.optString("text"),
-                        items = cl?.let { a -> (0 until a.length()).map { Item(a.getString(it), false) } } ?: emptyList(),
+                        items = cl?.let { a -> (0 until a.length()).map { Item(a.optString(it), false) } } ?: emptyList(),
                         labels = labels
                     )
                 )
                 notes++
             }
         }
-        return trf("Imported for %s: %d new subjects, %d tasks, %d blocks, %d notes", tr(what), newCards, tasks, blocks, notes)
+        return if (queuedTotal > 0 || anchors.isNotEmpty()) {
+            trf("Imported for %s: %d subjects, %d queued, %d blocks, %d anchors", tr(what), newCards, tasks + queuedTotal, blocks, anchors.size)
+        } else {
+            trf("Imported for %s: %d new subjects, %d tasks, %d blocks, %d notes", tr(what), newCards, tasks, blocks, notes)
+        }
+    }
+
+    private fun applyPlan(ctx: Context, o: JSONObject): String {
+        val parsed = parsePlanJson(o)
+        val todayIso = PlannerLogic.todayIso()
+        var insertedRules = 0
+        var insertedScheduled = 0
+
+        runBlocking(Dispatchers.IO) {
+            val db = FocusPlannerDatabase.get(ctx)
+            val ruleDao = db.recurringRules()
+            val taskDao = db.scheduledTasks()
+            val logDao = db.dailyLogs()
+
+            for (r in parsed.recurring) {
+                if (ruleDao.findDuplicate(r.subject, r.task, r.daysMask) == null) {
+                    ruleDao.upsert(r)
+                    insertedRules++
+                }
+            }
+
+            for (h in parsed.habitAnchors) {
+                if (h.daysMask != 0) {
+                    if (ruleDao.findDuplicate("Habit", h.title, h.daysMask) == null) {
+                        ruleDao.upsert(
+                            RecurringRuleEntity(
+                                subject = "Habit",
+                                daysCsv = PlannerLogic.maskToCsv(h.daysMask),
+                                daysMask = h.daysMask,
+                                task = h.title,
+                                minutes = h.minutes,
+                                reward = h.reward,
+                                timeHm = h.timeHm,
+                                kind = RuleKind.HABIT,
+                                ttsPrompt = h.ttsPrompt,
+                                audioUri = h.audioUri,
+                                enabled = true,
+                            )
+                        )
+                        insertedRules++
+                    }
+                } else {
+                    val useDate = h.date.ifBlank { todayIso }
+                    if (!taskDao.existsBySubjectAndTask(useDate, "Habit", h.title)) {
+                        taskDao.upsert(
+                            ScheduledTaskEntity(
+                                date = useDate,
+                                subject = "Habit",
+                                task = h.title,
+                                minutes = h.minutes,
+                                reward = h.reward,
+                                timeHm = h.timeHm,
+                                status = TaskStatus.QUEUED,
+                                isHabitAnchor = true,
+                                ttsPrompt = h.ttsPrompt,
+                                audioUri = h.audioUri,
+                                sortOrder = PlannerLogic.parseHmMinutes(h.timeHm) ?: 0,
+                            )
+                        )
+                        insertedScheduled++
+                    }
+                }
+            }
+
+            for (t in parsed.scheduled) {
+                if (!taskDao.existsBySubjectAndTask(t.date, t.subject, t.task)) {
+                    taskDao.upsert(t)
+                    insertedScheduled++
+                }
+            }
+
+            for (freeIso in parsed.freeDays) {
+                val cur = logDao.getByDate(freeIso) ?: DailyLogEntity(date = freeIso)
+                logDao.upsert(cur.copy(isFreeDay = true))
+            }
+        }
+
+        val blocks = applyBlocks(ctx, o.optJSONArray("blocks"), parsed.replace)
+
+        // Materialize today's rules + enforce One-Task Plate immediately so the user sees today's items right away.
+        runBlocking(Dispatchers.IO) {
+            PlannerEngine.runRollover(ctx, todayIso)
+        }
+        val allSubjects = (parsed.recurring.map { it.subject } + parsed.scheduled.map { it.subject }).distinct()
+        PlannerEngine.ensureCardsForSubjects(ctx, allSubjects)
+
+        return trf(
+            "Imported plan: %d recurring rules, %d scheduled tasks, %d blocks",
+            insertedRules, insertedScheduled, blocks
+        )
     }
 
     private fun applyConfig(ctx: Context, o: JSONObject): String {
@@ -247,22 +566,94 @@ object Foc {
     // ---------------------------------------------------------------- export
     fun exportToday(ctx: Context): String {
         val store = Store(ctx)
+        val todayIso = PlannerLogic.todayIso()
+        val roomTasks = runBlocking(Dispatchers.IO) {
+            FocusPlannerDatabase.get(ctx).scheduledTasks().getForDate(todayIso)
+        }
         val subs = JSONArray()
         store.cards().filter { it.type == CardType.STUDY }.forEach { c ->
-            val t = JSONArray()
-            c.items.filter { !it.done }.forEach { t.put(it.text) }
-            subs.put(
-                JSONObject().put("name", c.title).put("minutes", c.minutes).put("reward", c.reward)
-                    .put("color", String.format("#%06X", 0xFFFFFF and c.color)).put("tasks", t)
-            )
+            val openLegacy = c.items.filter { !it.done }.map { it.text }
+            val subjRoom = roomTasks.filter { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.subject.equals(c.title, true) }
+            val activeList = subjRoom.filter { it.status == TaskStatus.ACTIVE }.map { it.task }
+                .ifEmpty { openLegacy.take(1) }
+            val queueList = (subjRoom.filter { it.status == TaskStatus.QUEUED }.map { it.task } + openLegacy.drop(1))
+                .distinctBy { it.lowercase() }
+            val obj = JSONObject()
+                .put("name", c.title)
+                .put("minutes", c.minutes)
+                .put("reward", c.reward)
+                .put("color", String.format("#%06X", 0xFFFFFF and c.color))
+                .put("tasks", JSONArray(activeList))
+            if (queueList.isNotEmpty()) obj.put("queue", JSONArray(queueList))
+            subs.put(obj)
         }
-        return JSONObject().put("focus", "today").put("v", 1).put("replace", true).put("subjects", subs).put("blocks", blocksJson(store)).toString(2)
+        val anchors = JSONArray()
+        roomTasks.filter { it.isHabitAnchor && it.status != TaskStatus.DONE }.forEach { h ->
+            val ho = JSONObject().put("title", h.task).put("time", h.timeHm)
+            if (h.ttsPrompt.isNotBlank()) ho.put("tts", h.ttsPrompt)
+            if (h.audioUri.isNotBlank()) ho.put("audioUri", h.audioUri)
+            anchors.put(ho)
+        }
+        val root = JSONObject()
+            .put("focus", "today")
+            .put("v", 2)
+            .put("replace", true)
+            .put("subjects", subs)
+            .put("blocks", blocksJson(store))
+        if (anchors.length() > 0) root.put("habit_anchors", anchors)
+        return root.toString(2)
+    }
+
+    fun exportPlan(ctx: Context): String {
+        val store = Store(ctx)
+        val todayIso = PlannerLogic.todayIso()
+        val recArr = JSONArray()
+        val schArr = JSONArray()
+        val freeArr = JSONArray()
+
+        runBlocking(Dispatchers.IO) {
+            val db = FocusPlannerDatabase.get(ctx)
+            db.recurringRules().getAll().forEach { r ->
+                val obj = JSONObject()
+                    .put("subject", r.subject)
+                    .put("days", JSONArray(PlannerLogic.maskToDaysList(r.daysMask)))
+                    .put("task", r.task)
+                    .put("minutes", r.minutes)
+                    .put("reward", r.reward)
+                    .put("kind", r.kind)
+                if (r.timeHm.isNotBlank()) obj.put("time", r.timeHm)
+                if (r.bufferMin > 0) obj.put("buffer", r.bufferMin)
+                if (r.ttsPrompt.isNotBlank()) obj.put("tts", r.ttsPrompt)
+                recArr.put(obj)
+            }
+            db.scheduledTasks().getOpenFrom(todayIso).filter { !it.isHabitAnchor }.forEach { t ->
+                val obj = JSONObject()
+                    .put("date", t.date)
+                    .put("subject", t.subject)
+                    .put("task", t.task)
+                    .put("minutes", t.minutes)
+                    .put("reward", t.reward)
+                if (t.timeHm.isNotBlank()) obj.put("time", t.timeHm)
+                if (t.bufferMin > 0) obj.put("buffer", t.bufferMin)
+                schArr.put(obj)
+            }
+            db.dailyLogs().getFreeDaysAfter(todayIso).forEach { freeArr.put(it.date) }
+        }
+
+        val root = JSONObject()
+            .put("focus", "plan")
+            .put("v", 2)
+            .put("recurring", recArr)
+            .put("scheduled", schArr)
+            .put("blocks", blocksJson(store))
+        if (freeArr.length() > 0) root.put("free_days", freeArr)
+        return root.toString(2)
     }
 
     fun exportConfig(ctx: Context): String {
         val store = Store(ctx)
         val g = JSONArray(); store.gated().forEach { g.put(it) }
-        return JSONObject().put("focus", "config").put("v", 1)
+        return JSONObject().put("focus", "config").put("v", 2)
             .put(
                 "settings", JSONObject().put("ringSec", store.ringSec).put("nagMin", store.nagMin)
                     .put("nagRingSec", store.nagRingSec).put("speak", store.speak).put("notesAutoSort", store.notesAutoSort)
@@ -274,10 +665,11 @@ object Foc {
         val a = JSONArray()
         store.blocks().forEach { b ->
             val al = JSONArray(); b.allowed.forEach { al.put(it) }
-            a.put(
-                JSONObject().put("name", b.name).put("from", "%02d:%02d".format(b.startMin / 60, b.startMin % 60))
-                    .put("to", "%02d:%02d".format(b.endMin / 60, b.endMin % 60)).put("lock", b.lock).put("strict", b.strict).put("allow", al)
-            )
+            val o = JSONObject().put("name", b.name).put("from", "%02d:%02d".format(b.startMin / 60, b.startMin % 60))
+                .put("to", "%02d:%02d".format(b.endMin / 60, b.endMin % 60)).put("lock", b.lock).put("strict", b.strict).put("allow", al)
+            if (b.daysMask != 0) o.put("days", JSONArray(PlannerLogic.maskToDaysList(b.daysMask)))
+            if (b.date.isNotBlank()) o.put("date", b.date)
+            a.put(o)
         }
         return a
     }
@@ -292,19 +684,29 @@ object Foc {
 
     fun aiPrompt(ctx: Context): String {
         val names = Store(ctx).cards().filter { it.type == CardType.STUDY }.joinToString(", ") { it.title }
-        return """You are helping me plan my study day for the Focus app. Reply with ONLY one JSON object (no markdown, no explanation).
-{"focus":"today","v":1,
- "replace":false,
- "subjects":[{"name":"Math","minutes":90,"reward":10,"color":"#4285F4","tasks":["Solve equations 1-10","Review mistakes"]}],
- "blocks":[{"name":"Study","from":"16:00","to":"18:00","lock":true,"strict":false,"allow":["camera","phone","clock"]}],
- "notes":[{"title":"Idea","text":"...","checklist":["a","b"],"labels":["Parked"]}]}
+        return """You are helping me plan my Focus study schedule (.foc v2, ADHD-friendly One-Task Plate). Reply with ONLY one JSON object (no markdown, no explanation).
+Choose EITHER "today" (for today + background queue) OR "plan" (for weekly recurring templates + future dates + blocks):
+
+Option A — Today (.foc v2):
+{"focus":"today","v":2,"replace":false,
+ "subjects":[{"name":"Math","minutes":60,"reward":10,"color":"#00E5FF","tasks":["Solve equations 1-5"],"queue":["Review mistakes","Practice sheet B"]}],
+ "habit_anchors":[{"title":"Medication & Water","time":"08:30","tts":"Time for your morning water and focus check."}],
+ "blocks":[{"name":"Deep Focus","from":"16:00","to":"18:00","days":["SUN","MON","TUE","WED","THU"],"lock":true,"strict":false,"allow":["camera","phone","clock"]}]}
+
+Option B — Multi-day / Weekly Plan (.foc v2):
+{"focus":"plan","v":2,
+ "recurring":[{"subject":"Math","days":["SUN","MON","TUE","WED","THU"],"task":"Daily homework","minutes":60,"reward":10,"time":"16:00","buffer":10}],
+ "scheduled":[{"date":"2026-12-07","subject":"Physics","task":"Ch.2 Lecture 1","minutes":90,"reward":15,"time":"18:00"}],
+ "habit_anchors":[{"title":"Stretch & hydrate","time":"14:00","days":["MON","WED","FRI"],"tts":"Stand up and grab water."}],
+ "blocks":[{"name":"Night Lock","from":"22:30","to":"23:59","days":["SUN","MON","TUE","WED","THU"],"lock":true,"strict":false,"allow":["phone","clock"]}],
+ "free_days":["2026-12-11"]}
+
 Rules:
-- minutes = a GENEROUS time budget for the subject (I can add more time later).
-- reward = treat minutes earned for finishing the whole subject; it is split across the tasks.
-- blocks: lock=true means only the allowed apps work during that time. allow accepts keywords (camera, phone, clock, messages, browser, calculator, maps) or package names. strict=true removes the emergency override. Times are 24h HH:mm.
-- Every key except "focus" is optional. Reuse my existing subject names when they match.
-My subjects: ${names.ifEmpty { "(none yet)" }}
-What I need to do today: <write it here>"""
+- Put only ONE main item in "tasks" (to prevent overwhelm) and stage secondary steps in "queue".
+- days uses 3-letter uppercase codes: MON, TUE, WED, THU, FRI, SAT, SUN. Omit days for every day.
+- scheduled uses YYYY-MM-DD dates; reward = treat minutes earned.
+- Reuse my existing subject names when they match: ${names.ifEmpty { "(none yet)" }}
+What I want to plan: <write it here>"""
     }
 
     fun saveToDownloads(ctx: Context, name: String, text: String): Boolean {

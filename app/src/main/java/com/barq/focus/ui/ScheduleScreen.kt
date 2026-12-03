@@ -33,10 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.barq.focus.data.AppInfo
 import com.barq.focus.data.Apps
 import com.barq.focus.data.Block
 import com.barq.focus.data.Config
+import com.barq.focus.data.PlannerLogic
 import com.barq.focus.data.Store
 import com.barq.focus.data.tr
 import com.barq.focus.data.trf
@@ -69,7 +72,7 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
         LazyColumn(Modifier.padding(pad).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Text(
-                    trf("Repeats daily. A plain block only slows the gate (%d s). A locked block blocks every app except the ones you allow.", Config.BLOCK_DELAY_SECONDS),
+                    trf("Repeats daily or on selected days. A plain block only slows the gate (%d s). A locked block blocks every app except the ones you allow.", Config.BLOCK_DELAY_SECONDS),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -79,7 +82,12 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
                     Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(b.name, style = MaterialTheme.typography.titleMedium)
-                            Text("${fmt(b.startMin)} – ${fmt(b.endMin)}", style = MaterialTheme.typography.bodyMedium)
+                            val dayLabel = when {
+                                b.date.isNotBlank() -> b.date
+                                b.daysMask != 0 -> PlannerLogic.maskToDaysList(b.daysMask).joinToString(" · ")
+                                else -> tr("Every day")
+                            }
+                            Text("${fmt(b.startMin)} – ${fmt(b.endMin)}  ·  $dayLabel", style = MaterialTheme.typography.bodyMedium)
                             if (b.lock) Text(
                                 trf("Locked · %d apps allowed", b.allowed.size) + if (b.strict) " · " + tr("strict") else "",
                                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary
@@ -98,12 +106,14 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
         var name by remember { mutableStateOf("") }
         var s by remember { mutableStateOf("16:00") }
         var e by remember { mutableStateOf("17:00") }
+        var daysMask by remember { mutableIntStateOf(0) }
         var lock by remember { mutableStateOf(false) }
         var strict by remember { mutableStateOf(false) }
         var allowed by remember { mutableStateOf<Set<String>>(emptySet()) }
         var pick by remember { mutableStateOf(false) }
         val apps = remember { Apps.launchables(ctx) }
         val ps = parse(s); val pe = parse(e)
+        val dayLabels = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
         AlertDialog(
             onDismissRequest = { showAdd = false },
@@ -113,6 +123,15 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
                     OutlinedTextField(name, { name = it }, label = { Text(tr("Name (Study, Eat…)")) }, singleLine = true)
                     OutlinedTextField(s, { s = it }, label = { Text(tr("From (HH:mm)")) }, singleLine = true, isError = ps == null)
                     OutlinedTextField(e, { e = it }, label = { Text(tr("To (HH:mm)")) }, singleLine = true, isError = pe == null)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        dayLabels.forEachIndexed { idx, d ->
+                            FilterChip(
+                                selected = daysMask and (1 shl idx) != 0,
+                                onClick = { daysMask = daysMask xor (1 shl idx) },
+                                label = { Text(d) }
+                            )
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(tr("Lock the phone (only allowed apps)"), Modifier.weight(1f))
                         Switch(checked = lock, onCheckedChange = {
@@ -131,7 +150,10 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(enabled = name.isNotBlank() && ps != null && pe != null, onClick = {
-                    blocks = blocks + Block(System.currentTimeMillis(), name.trim(), ps!!, pe!!, lock, strict, if (lock) allowed else emptySet())
+                    blocks = blocks + Block(
+                        System.currentTimeMillis(), name.trim(), ps!!, pe!!, lock, strict,
+                        if (lock) allowed else emptySet(), daysMask = daysMask
+                    )
                     store.saveBlocks(blocks)
                     showAdd = false
                 }) { Text(tr("Add")) }

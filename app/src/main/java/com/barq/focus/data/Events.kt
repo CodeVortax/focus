@@ -36,6 +36,7 @@ data class FocusEvent(
     val id: Long, val title: String, val at: Long, val level: Int = 1, val windowH: Int = 3,
     val created: Long = System.currentTimeMillis(), val state: Int = EV_PENDING,
     val lastRemind: Long = 0L, val lastRing: Long = 0L, val snoozeUntil: Long = 0L, val noteId: Long = 0L,
+    val ttsPrompt: String = "", val audioUri: String = "",
 )
 
 object EventRules {
@@ -85,7 +86,7 @@ class EventStore private constructor(ctx: Context) {
                 FocusEvent(
                     o.getLong("id"), o.getString("title"), o.getLong("at"), o.optInt("lv", 1), o.optInt("w", 3),
                     o.optLong("c", 0L), o.optInt("s", EV_PENDING), o.optLong("lr", 0L), o.optLong("lg", 0L),
-                    o.optLong("sn", 0L), o.optLong("n", 0L)
+                    o.optLong("sn", 0L), o.optLong("n", 0L), o.optString("tts", ""), o.optString("aud", "")
                 )
             }
         } catch (_: Exception) { emptyList() }
@@ -97,7 +98,7 @@ class EventStore private constructor(ctx: Context) {
             a.put(
                 JSONObject().put("id", it.id).put("title", it.title).put("at", it.at).put("lv", it.level).put("w", it.windowH)
                     .put("c", it.created).put("s", it.state).put("lr", it.lastRemind).put("lg", it.lastRing)
-                    .put("sn", it.snoozeUntil).put("n", it.noteId)
+                    .put("sn", it.snoozeUntil).put("n", it.noteId).put("tts", it.ttsPrompt).put("aud", it.audioUri)
             )
         }
         p.edit().putString("events", a.toString()).apply()

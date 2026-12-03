@@ -66,6 +66,9 @@ object AppTheme {
 
     val effective: ThemeConfig? get() = preview ?: saved
 
+    /** True when the pitch-black Neon OLED theme (or a theme with "Neon" in its name) is active. */
+    val isNeonOled: Boolean get() = effective?.name?.contains("neon", ignoreCase = true) == true
+
     /** Reads the saved theme from its JSON. A broken or unknown theme falls back to the default look rather than crashing. */
     fun loadSaved(json: String) { saved = ThemeJson.parseOrNull(json) }
 

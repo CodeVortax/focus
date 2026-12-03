@@ -70,8 +70,16 @@ data class Block(
     val lock: Boolean = false,                 // true: only the allowed apps work during this block
     val strict: Boolean = false,               // true: no emergency override
     val allowed: Set<String> = emptySet(),
+    val daysMask: Int = 0,                     // bit 0 = MON .. bit 6 = SUN; 0 = every day
+    val date: String = "",                     // optional YYYY-MM-DD date filter; "" = recurring
 ) {
     fun contains(m: Int) = if (startMin <= endMin) m in startMin until endMin else (m >= startMin || m < endMin)
+
+    fun activeOn(todayIso: String, dowBit: Int): Boolean {
+        if (date.isNotBlank() && date != todayIso) return false
+        if (daysMask != 0 && (daysMask and (1 shl dowBit)) == 0) return false
+        return true
+    }
 }
 
 fun minText(sec: Int): String =
@@ -342,7 +350,8 @@ class Store(ctx: Context) {
             Block(
                 o.getLong("id"), o.getString("name"), o.getInt("s"), o.getInt("e"),
                 o.optBoolean("lock", false), o.optBoolean("strict", false),
-                o.optJSONArray("allowed")?.let { a -> (0 until a.length()).map { i -> a.getString(i) }.toSet() } ?: emptySet()
+                o.optJSONArray("allowed")?.let { arr -> (0 until arr.length()).map { i -> arr.getString(i) }.toSet() } ?: emptySet(),
+                o.optInt("dm", 0), o.optString("dt", "")
             )
         }
     }
@@ -350,9 +359,10 @@ class Store(ctx: Context) {
     fun saveBlocks(l: List<Block>) {
         val a = JSONArray()
         l.forEach {
-            val al = JSONArray(); it.allowed.forEach { p -> al.put(p) }
+            val al = JSONArray(); it.allowed.forEach { pkg -> al.put(pkg) }
             a.put(JSONObject().put("id", it.id).put("name", it.name).put("s", it.startMin).put("e", it.endMin)
-                .put("lock", it.lock).put("strict", it.strict).put("allowed", al))
+                .put("lock", it.lock).put("strict", it.strict).put("allowed", al)
+                .put("dm", it.daysMask).put("dt", it.date))
         }
         p.edit().putString("blocks", a.toString()).apply()
     }
@@ -360,7 +370,9 @@ class Store(ctx: Context) {
     fun activeBlock(): Block? {
         val c = Calendar.getInstance()
         val m = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
-        return blocks().firstOrNull { it.contains(m) }
+        val todayIso = PlannerLogic.todayIso(startHour = dayStartHour)
+        val dowBit = PlannerLogic.dowBit(todayIso)
+        return blocks().firstOrNull { it.activeOn(todayIso, dowBit) && it.contains(m) }
     }
 
     // ---- gated apps ----

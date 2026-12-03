@@ -76,6 +76,8 @@ import com.barq.focus.data.FocusCard
 import com.barq.focus.data.dayItems
 import com.barq.focus.data.tr
 import com.barq.focus.data.trf
+import com.barq.focus.ui.theme.AppTheme
+import com.barq.focus.ui.theme.neonBoxModifier
 
 /** The ways the subject cards can be laid out on the home screen. The first is the original grid. */
 object HomeLayouts {
@@ -94,10 +96,19 @@ private class Stat(val col: Color, val study: Boolean, val total: Int, val done:
 
 private fun lenText(m: Long) = if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
 
-private fun stat(c: FocusCard, spentMin: Long): Stat {
-    val t = c.dayItems.size
-    val d = c.dayItems.count { it.done }
-    return Stat(Color(c.color), c.type == CardType.STUDY, t, d, t - d, if (spentMin > 0) lenText(spentMin) else "")
+private fun nextTaskText(c: FocusCard, plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity> = emptyList()): String? =
+    plannedOpen.firstOrNull { it.status == com.barq.focus.data.TaskStatus.ACTIVE }?.task
+        ?: plannedOpen.firstOrNull()?.task
+        ?: c.dayItems.firstOrNull { !it.done }?.text
+
+private fun stat(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity> = emptyList()): Stat {
+    val legacyTotal = c.dayItems.size
+    val legacyDone = c.dayItems.count { it.done }
+    return if (legacyTotal == 0 && plannedOpen.isNotEmpty()) {
+        Stat(Color(c.color), c.type == CardType.STUDY, plannedOpen.size, 0, plannedOpen.size, if (spentMin > 0) lenText(spentMin) else "")
+    } else {
+        Stat(Color(c.color), c.type == CardType.STUDY, legacyTotal, legacyDone, legacyTotal - legacyDone, if (spentMin > 0) lenText(spentMin) else "")
+    }
 }
 
 private fun statusText(c: FocusCard, s: Stat): String = when {
@@ -107,13 +118,28 @@ private fun statusText(c: FocusCard, s: Stat): String = when {
     else -> "${s.left} " + trf("left of %d", s.total)
 }
 
-private fun Modifier.tile(col: Color, radius: Int, onOpen: () -> Unit, onMenu: () -> Unit): Modifier =
-    this.clip(RoundedCornerShape(radius.dp)).background(col.copy(alpha = 0.18f)).combinedClickable(onClick = onOpen, onLongClick = onMenu)
+@Composable
+private fun Modifier.tile(
+    col: Color,
+    radius: Int,
+    glow: Boolean,
+    onOpen: () -> Unit,
+    onMenu: () -> Unit
+): Modifier {
+    val bgAlpha = if (AppTheme.isNeonOled) 0.14f else 0.18f
+    return this
+        .then(neonBoxModifier(col, cornerDp = radius.dp, glow = glow, pulsing = glow))
+        .clip(RoundedCornerShape(radius.dp))
+        .background(col.copy(alpha = bgAlpha))
+        .combinedClickable(onClick = onOpen, onLongClick = onMenu)
+}
 
 @Composable
 private fun AddRow(onAdd: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(18.dp))
+        Modifier.fillMaxWidth().height(56.dp)
+            .then(neonBoxModifier(MaterialTheme.colorScheme.primary, cornerDp = 18.dp, glow = false))
+            .clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant).clickable { onAdd() },
         contentAlignment = Alignment.Center
     ) { Icon(Icons.Default.Add, "Add card") }
@@ -122,7 +148,9 @@ private fun AddRow(onAdd: () -> Unit) {
 @Composable
 private fun AddBox(w: Int, h: Int, radius: Int, onAdd: () -> Unit) {
     Box(
-        Modifier.width(w.dp).height(h.dp).clip(RoundedCornerShape(radius.dp))
+        Modifier.width(w.dp).height(h.dp)
+            .then(neonBoxModifier(MaterialTheme.colorScheme.primary, cornerDp = radius.dp, glow = false))
+            .clip(RoundedCornerShape(radius.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant).clickable { onAdd() },
         contentAlignment = Alignment.Center
     ) { Icon(Icons.Default.Add, "Add card") }
@@ -134,10 +162,12 @@ private fun Header(text: String) {
 }
 
 @Composable
-private fun ListCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: () -> Unit) {
-    val s = stat(c, spentMin)
+private fun ListCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity>, onClick: () -> Unit, onLong: () -> Unit) {
+    val s = stat(c, spentMin, plannedOpen)
+    val glow = s.study && s.left > 0
+    val activeTask = if (s.study) nextTaskText(c, plannedOpen) else null
     Row(
-        Modifier.fillMaxWidth().tile(s.col, 18, onClick, onLong).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().tile(s.col, 18, glow, onClick, onLong).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.width(6.dp).height(40.dp).clip(RoundedCornerShape(3.dp)).background(s.col))
@@ -147,7 +177,13 @@ private fun ListCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: 
                 c.title, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            Text(statusText(c, s), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(
+                activeTask ?: statusText(c, s),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (activeTask != null) s.col else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (s.study && s.total > 0) LinearProgressIndicator(
                 progress = { s.done / s.total.toFloat() },
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp), color = s.col, trackColor = s.col.copy(alpha = 0.25f)
@@ -161,19 +197,21 @@ private fun ListCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: 
 }
 
 @Composable
-private fun BigCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: () -> Unit) {
-    val s = stat(c, spentMin)
+private fun BigCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity>, onClick: () -> Unit, onLong: () -> Unit) {
+    val s = stat(c, spentMin, plannedOpen)
+    val glow = s.study && s.left > 0
+    val activeTask = if (s.study) nextTaskText(c, plannedOpen) else null
     Column(
-        Modifier.fillMaxWidth().height(190.dp).tile(s.col, 28, onClick, onLong).padding(20.dp),
+        Modifier.fillMaxWidth().height(190.dp).tile(s.col, 28, glow, onClick, onLong).padding(20.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             c.title, style = MaterialTheme.typography.headlineSmall.copy(textDirection = TextDirection.Content),
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
-        if (s.study && s.total > 0 && s.left > 0) Row(verticalAlignment = Alignment.Bottom) {
-            Text("${s.left}", fontSize = 64.sp, fontWeight = FontWeight.Bold, color = s.col)
-            Text("  " + trf("left of %d", s.total), Modifier.padding(bottom = 14.dp), style = MaterialTheme.typography.labelLarge)
+        if (activeTask != null) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(activeTask, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = s.col, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (s.left > 1) Text(trf("+%d queued behind it", s.left - 1), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else Text(statusText(c, s), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = s.col)
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (s.study && s.total > 0) LinearProgressIndicator(
@@ -189,10 +227,12 @@ private fun BigCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: (
 }
 
 @Composable
-private fun CarouselCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: () -> Unit) {
-    val s = stat(c, spentMin)
+private fun CarouselCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity>, onClick: () -> Unit, onLong: () -> Unit) {
+    val s = stat(c, spentMin, plannedOpen)
+    val glow = s.study && s.left > 0
+    val activeTask = if (s.study) nextTaskText(c, plannedOpen) else null
     Column(
-        Modifier.width(280.dp).height(360.dp).tile(s.col, 32, onClick, onLong).padding(22.dp),
+        Modifier.width(280.dp).height(360.dp).tile(s.col, 32, glow, onClick, onLong).padding(22.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
@@ -200,9 +240,10 @@ private fun CarouselCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLo
             maxLines = 2, overflow = TextOverflow.Ellipsis
         )
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (s.study && s.total > 0 && s.left > 0) {
-                Text("${s.left}", fontSize = 96.sp, fontWeight = FontWeight.Bold, color = s.col)
-                Text(trf("left of %d", s.total), style = MaterialTheme.typography.titleMedium)
+            if (activeTask != null) {
+                Text(tr("ACTIVE TASK"), style = MaterialTheme.typography.labelSmall, color = s.col, fontWeight = FontWeight.Bold)
+                Text(activeTask, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (s.left > 1) Text(trf("+%d waiting in queue", s.left - 1), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else Text(statusText(c, s), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = s.col)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,7 +268,9 @@ private fun RingCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: 
         else -> 1f
     }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(onClick = onClick, onLongClick = onLong).padding(6.dp),
+        Modifier.fillMaxWidth()
+            .then(neonBoxModifier(s.col, cornerDp = 20.dp, glow = s.study && s.left > 0, pulsing = false))
+            .clip(RoundedCornerShape(20.dp)).combinedClickable(onClick = onClick, onLongClick = onLong).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
@@ -248,20 +291,24 @@ private fun RingCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: 
 }
 
 @Composable
-private fun MosaicCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: () -> Unit) {
-    val s = stat(c, spentMin)
+private fun MosaicCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity>, onClick: () -> Unit, onLong: () -> Unit) {
+    val s = stat(c, spentMin, plannedOpen)
+    val glow = s.study && s.left > 0
+    val activeTask = if (s.study) nextTaskText(c, plannedOpen) else null
     // the more is left to do, the taller the tile: the busy subjects stand out
     val h = 110 + 26 * s.left.coerceIn(0, 6)
     Column(
-        Modifier.fillMaxWidth().height(h.dp).tile(s.col, 22, onClick, onLong).padding(14.dp),
+        Modifier.fillMaxWidth().height(h.dp).tile(s.col, 22, glow, onClick, onLong).padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             c.title, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
             maxLines = 2, overflow = TextOverflow.Ellipsis
         )
-        if (s.study && s.total > 0 && s.left > 0) Text("${s.left}", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = s.col)
-        else Text(statusText(c, s), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = s.col)
+        if (activeTask != null) Column {
+            Text(activeTask, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = s.col, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (s.left > 1) Text(trf("+%d queued", s.left - 1), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else Text(statusText(c, s), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = s.col)
     }
 }
 
@@ -275,39 +322,40 @@ internal fun HomeCards(
     onMenu: (FocusCard) -> Unit,
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
+    plannedFor: (FocusCard) -> List<com.barq.focus.data.ScheduledTaskEntity> = { emptyList() },
 ) {
     when (layout) {
         "list" -> LazyColumn(modifier, contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(cards, key = { it.id }) { c -> ListCard(c, spentMin(c), { onOpen(c) }, { onMenu(c) }) }
+            items(cards, key = { it.id }) { c -> ListCard(c, spentMin(c), plannedFor(c), { onOpen(c) }, { onMenu(c) }) }
             item { AddRow(onAdd) }
         }
         "big" -> LazyColumn(modifier, contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(cards, key = { it.id }) { c -> BigCard(c, spentMin(c), { onOpen(c) }, { onMenu(c) }) }
+            items(cards, key = { it.id }) { c -> BigCard(c, spentMin(c), plannedFor(c), { onOpen(c) }, { onMenu(c) }) }
             item { AddRow(onAdd) }
         }
         "carousel" -> LazyRow(
             modifier, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically
         ) {
-            items(cards, key = { it.id }) { c -> CarouselCard(c, spentMin(c), { onOpen(c) }, { onMenu(c) }) }
+            items(cards, key = { it.id }) { c -> CarouselCard(c, spentMin(c), plannedFor(c), { onOpen(c) }, { onMenu(c) }) }
             item { AddBox(110, 360, 32, onAdd) }
         }
         "agenda" -> {
-            val todo = cards.filter { it.type == CardType.STUDY && it.dayItems.any { i -> !i.done } }
-            val cleared = cards.filter { it.type == CardType.STUDY && it.dayItems.isNotEmpty() && it.dayItems.all { i -> i.done } }
+            val todo = cards.filter { c -> c.type == CardType.STUDY && (c.dayItems.any { i -> !i.done } || plannedFor(c).isNotEmpty()) }
+            val cleared = cards.filter { c -> c.type == CardType.STUDY && c.dayItems.isNotEmpty() && c.dayItems.all { i -> i.done } && plannedFor(c).isEmpty() }
             val rest = cards.filter { c -> c !in todo && c !in cleared }
             LazyColumn(modifier, contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (todo.isNotEmpty()) {
                     item { Header(tr("Still to do")) }
-                    items(todo, key = { it.id }) { c -> ListCard(c, spentMin(c), { onOpen(c) }, { onMenu(c) }) }
+                    items(todo, key = { it.id }) { c -> ListCard(c, spentMin(c), plannedFor(c), { onOpen(c) }, { onMenu(c) }) }
                 }
                 if (cleared.isNotEmpty()) {
                     item { Header(tr("Cleared")) }
-                    items(cleared, key = { it.id }) { c -> ListCard(c, spentMin(c), { onOpen(c) }, { onMenu(c) }) }
+                    items(cleared, key = { it.id }) { c -> ListCard(c, spentMin(c), plannedFor(c), { onOpen(c) }, { onMenu(c) }) }
                 }
                 if (rest.isNotEmpty()) {
                     item { Header(tr("Treats and free")) }
-                    items(rest, key = { it.id }) { c -> ListCard(c, spentMin(c), { onOpen(c) }, { onMenu(c) }) }
+                    items(rest, key = { it.id }) { c -> ListCard(c, spentMin(c), plannedFor(c), { onOpen(c) }, { onMenu(c) }) }
                 }
                 item { AddRow(onAdd) }
             }
@@ -332,7 +380,7 @@ internal fun HomeCards(
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalItemSpacing = 12.dp,
             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 14.dp)
         ) {
-            items(cards, key = { it.id }) { c -> MosaicCard(c, spentMin(c), { onOpen(c) }, { onMenu(c) }) }
+            items(cards, key = { it.id }) { c -> MosaicCard(c, spentMin(c), plannedFor(c), { onOpen(c) }, { onMenu(c) }) }
             item { AddBox(150, 110, 22, onAdd) }
         }
         else -> LazyVerticalGrid(
@@ -340,10 +388,12 @@ internal fun HomeCards(
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)
         ) {
-            items(cards, key = { it.id }) { c -> CardTile(c, spentMin(c), { onOpen(c) }, { onMenu(c) }) }
+            items(cards, key = { it.id }) { c -> CardTile(c, spentMin(c), plannedFor(c), { onOpen(c) }, { onMenu(c) }) }
             item {
                 Box(
-                    Modifier.fillMaxWidth().height(136.dp).clip(RoundedCornerShape(24.dp))
+                    Modifier.fillMaxWidth().height(136.dp)
+                        .then(neonBoxModifier(MaterialTheme.colorScheme.primary, cornerDp = 24.dp, glow = false))
+                        .clip(RoundedCornerShape(24.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant).clickable { onAdd() },
                     contentAlignment = Alignment.Center
                 ) { Icon(Icons.Default.Add, "Add card") }

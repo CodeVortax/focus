@@ -250,9 +250,9 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
                         Text(tr("Day starts at"))
                         Text(tr("Studying past midnight? Pick when your day resets so the late hours count for the day you started."), style = MaterialTheme.typography.labelLarge)
                     }
-                    IconButton(onClick = { dayHour = (dayHour - 1).coerceAtLeast(0); store.dayStartHour = dayHour }) { Text("\u2212", style = MaterialTheme.typography.titleLarge) }
+                    IconButton(onClick = { dayHour = (dayHour - 1).coerceAtLeast(0); store.dayStartHour = dayHour; com.barq.focus.service.MidnightRolloverScheduler.scheduleAll(ctx) }) { Text("\u2212", style = MaterialTheme.typography.titleLarge) }
                     Text(String.format(java.util.Locale.US, "%02d:00", dayHour), style = MaterialTheme.typography.titleMedium)
-                    IconButton(onClick = { dayHour = (dayHour + 1).coerceAtMost(12); store.dayStartHour = dayHour }) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                    IconButton(onClick = { dayHour = (dayHour + 1).coerceAtMost(12); store.dayStartHour = dayHour; com.barq.focus.service.MidnightRolloverScheduler.scheduleAll(ctx) }) { Text("+", style = MaterialTheme.typography.titleLarge) }
                 }
                 var pill by remember { mutableStateOf(store.pillOn) }
                 var pillShape by remember { mutableIntStateOf(store.pillShape) }

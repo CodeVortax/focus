@@ -173,6 +173,7 @@ fun FocusApp() {
                         "trophies" -> TrophiesScreen(store, back)
                         "log" -> LogScreen(db, back)
                         "schedule" -> ScheduleScreen(store, back)
+                        "calendar" -> CalendarScreen(store, back)
                         "events" -> EventsScreen(back)
                         "launcher" -> LauncherScreen(store, back)
                         "theme" -> ThemeScreen(store, back)

@@ -440,6 +440,26 @@ object ThemePresets {
             homeShowGreeting = true, homeShowProgress = true, homePrimaryAction = "normal",
             gateSupportiveMessage = true, gateStyle = "plain",
         ),
+        ThemeConfig(
+            name = "Neon OLED", appearance = "dark",
+            colors = ThemeColors(
+                primary = 0xFF00E5FF.toInt(),
+                secondary = 0xFFB388FF.toInt(),
+                accent = 0xFF00FFA3.toInt(),
+                background = 0xFF000000.toInt(),
+                surface = 0xFF06070B.toInt(),
+                card = 0xFF0B0E17.toInt(),
+                textPrimary = 0xFFF4F8FF.toInt(),
+                textSecondary = 0xFFA4B5C8.toInt(),
+                success = 0xFF00FFA3.toInt(),
+                warning = 0xFFFFD166.toInt(),
+                error = 0xFFFF5E7E.toInt(),
+            ),
+            darkColors = null,
+            cardRadius = 22, buttonRadius = 16, spacing = "normal", typographyScale = 1.0f,
+            homeShowGreeting = true, homeShowProgress = true, homePrimaryAction = "high",
+            gateSupportiveMessage = true, gateStyle = "calm",
+        ),
     )
 
     val DEFAULT: ThemeConfig get() = ALL.first()

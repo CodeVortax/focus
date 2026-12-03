@@ -162,7 +162,8 @@ object Reminders {
             )
         } catch (_: Exception) {}
         val store = Store(c)
-        Alerts.run(c, "", EventRules.RING_SEC, if (store.speak) trf("%s. It's time, buddy!", e.title) else null, speakFirst = false)
+        val ttsText = if (e.ttsPrompt.isNotBlank()) e.ttsPrompt else trf("%s. It's time, buddy!", e.title)
+        Alerts.run(c, e.audioUri, EventRules.RING_SEC, if (store.speak) ttsText else null, speakFirst = e.ttsPrompt.isNotBlank())
     }
 
     private fun missedNotif(c: Context, e: FocusEvent) {

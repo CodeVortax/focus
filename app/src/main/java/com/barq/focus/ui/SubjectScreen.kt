@@ -85,8 +85,17 @@ import com.barq.focus.service.Shared
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.barq.focus.service.TimerAlarm
 import com.barq.focus.ui.theme.CardSwatches
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.horizontalScroll
+import com.barq.focus.data.FocusPlannerDatabase
+import com.barq.focus.data.PlannerEngine
+import com.barq.focus.data.PlannerLogic
+import com.barq.focus.data.ScheduledTaskEntity
+import com.barq.focus.data.TaskStatus
+import com.barq.focus.ui.theme.AppTheme
+import com.barq.focus.ui.theme.neonBoxModifier
 import kotlinx.coroutines.delay
 
 /** One subject: today's checklist + an extendable, pausable timer with its own alarm sound. */
@@ -116,6 +125,27 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
     var groupDlg by remember { mutableStateOf<GroupDlg?>(null) }
     var recordFor by remember { mutableIntStateOf(-1) }
     var challenge by remember { mutableIntStateOf(-1) }     // index of the task "Challenge me" picked, -1 = none
+    var queueExpanded by remember { mutableStateOf(false) }
+    var checklistExpanded by remember { mutableStateOf(false) }
+    var editPlannedRewardFor by remember { mutableStateOf<ScheduledTaskEntity?>(null) }
+
+    val todayIso = remember { PlannerLogic.todayIso(startHour = store.dayStartHour) }
+    val plannerDb = remember { FocusPlannerDatabase.get(ctx) }
+    val todayAllPlanned by plannerDb.scheduledTasks().observeForDate(todayIso).collectAsState(initial = emptyList())
+    val backlogAllPlanned by plannerDb.scheduledTasks().observeBacklog().collectAsState(initial = emptyList())
+    val subjectPlanned = remember(todayAllPlanned, card.title) {
+        todayAllPlanned.filter { !it.isHabitAnchor && it.subject.equals(card.title, ignoreCase = true) }
+    }
+    val openPlanned = remember(subjectPlanned) { subjectPlanned.filter { it.status != TaskStatus.DONE } }
+    val activePlanned = remember(openPlanned) {
+        openPlanned.firstOrNull { it.status == TaskStatus.ACTIVE } ?: openPlanned.firstOrNull()
+    }
+    val queuedPlanned = remember(openPlanned, activePlanned) {
+        if (activePlanned == null) emptyList() else openPlanned.filter { it.id != activePlanned.id }
+    }
+    val subjectBacklog = remember(backlogAllPlanned, card.title) {
+        backlogAllPlanned.filter { !it.isHabitAnchor && it.subject.equals(card.title, ignoreCase = true) }
+    }
 
     var running by remember { mutableStateOf(false) }
     var paused by remember { mutableStateOf(false) }
@@ -227,19 +257,27 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
             Modifier.padding(pad).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            SubjectTimerCard(
-                running, paused, endAt, pausedLeft, card.minutes * 60_000L, nowState, col, compact,
-                onPlayPause = {
-                    when {
-                        !running -> { store.startActive(card.id, System.currentTimeMillis() + card.minutes * 60_000L); store.challengeAccepted(); refresh() }
-                        paused -> { store.resumeActive(); refresh() }
-                        else -> { store.pauseActive(); refresh() }
-                    }
-                },
-                onStop = { stopTimer() },
-                onToggleCompact = { compact = !compact; store.timerCompact = compact },
-                onDial = { v -> card = card.copy(minutes = v); store.updateCard(card) }
-            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .then(neonBoxModifier(col, cornerDp = 24.dp, glow = running || AppTheme.isNeonOled, pulsing = running && !paused))
+                    .clip(RoundedCornerShape(24.dp))
+                    .padding(if (AppTheme.isNeonOled) 4.dp else 0.dp)
+            ) {
+                SubjectTimerCard(
+                    running, paused, endAt, pausedLeft, card.minutes * 60_000L, nowState, col, compact,
+                    onPlayPause = {
+                        when {
+                            !running -> { store.startActive(card.id, System.currentTimeMillis() + card.minutes * 60_000L); store.challengeAccepted(); refresh() }
+                            paused -> { store.resumeActive(); refresh() }
+                            else -> { store.pauseActive(); refresh() }
+                        }
+                    },
+                    onStop = { stopTimer() },
+                    onToggleCompact = { compact = !compact; store.timerCompact = compact },
+                    onDial = { v -> card = card.copy(minutes = v); store.updateCard(card) }
+                )
+            }
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -386,6 +424,114 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                 }
             }
 
+            val firstOpenDayIdx = card.items.indices.firstOrNull { !card.items[it].weekly && !card.items[it].done }
+            // ADHD One-Task Plate: highlight ONLY 1 active task at a time; queue & backlog remain hidden until tapped.
+            if (activePlanned != null) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(neonBoxModifier(col, cornerDp = 22.dp, glow = true, pulsing = running)),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = col.copy(alpha = if (AppTheme.isNeonOled) 0.14f else 0.12f))
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(tr("Active on plate"), style = MaterialTheme.typography.labelMedium, color = col, fontWeight = FontWeight.Bold)
+                            Text("${activePlanned.minutes}m · +${activePlanned.reward}m", style = MaterialTheme.typography.labelMedium, color = col, fontWeight = FontWeight.SemiBold)
+                        }
+                        Text(
+                            activePlanned.task,
+                            style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                scope.launch {
+                                    PlannerEngine.completeTask(ctx, activePlanned.id)
+                                    if (activePlanned.reward > 0) msg = trf("+%s min added to your treat bank", activePlanned.reward.toString())
+                                }
+                            }) { Text(tr("Done")) }
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    val d = PlannerEngine.rescheduleTask(ctx, activePlanned.id, toNextFreeSlot = false)
+                                    if (d.isNotEmpty()) msg = trf("Moved to %s", d)
+                                }
+                            }) { Text(tr("Tomorrow")) }
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    val d = PlannerEngine.rescheduleTask(ctx, activePlanned.id, toNextFreeSlot = true)
+                                    if (d.isNotEmpty()) msg = trf("Moved to %s", d)
+                                }
+                            }) { Text(tr("Next free")) }
+                            TextButton(onClick = { editPlannedRewardFor = activePlanned }) { Text(tr("Reward")) }
+                        }
+                    }
+                }
+            } else if (firstOpenDayIdx != null) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(neonBoxModifier(col, cornerDp = 22.dp, glow = true, pulsing = running)),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = col.copy(alpha = if (AppTheme.isNeonOled) 0.14f else 0.12f))
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(tr("Active on plate"), style = MaterialTheme.typography.labelMedium, color = col, fontWeight = FontWeight.Bold)
+                        RowFor(firstOpenDayIdx)
+                    }
+                }
+            }
+
+            if (queuedPlanned.isNotEmpty() || subjectBacklog.isNotEmpty()) {
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth().then(neonBoxModifier(col.copy(alpha = 0.7f), cornerDp = 18.dp, glow = false)),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { queueExpanded = !queueExpanded },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                trf("Queue (%d) · Backlog (%d)", queuedPlanned.size, subjectBacklog.size),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(if (queueExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null)
+                        }
+                        if (queueExpanded) {
+                            queuedPlanned.forEach { qt ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(qt.task, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text("${qt.minutes}m · +${qt.reward}m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    TextButton(onClick = { scope.launch { PlannerEngine.makeActiveOnPlate(ctx, qt.id) } }) {
+                                        Text(tr("Focus"))
+                                    }
+                                }
+                            }
+                            if (subjectBacklog.isNotEmpty()) {
+                                HorizontalDivider()
+                                Text(tr("Backlog pool"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
+                                subjectBacklog.forEach { bt ->
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(bt.task, style = MaterialTheme.typography.bodyMedium)
+                                            Text("${bt.minutes}m · +${bt.reward}m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        TextButton(onClick = { scope.launch { PlannerEngine.makeActiveOnPlate(ctx, bt.id) } }) {
+                                            Text(tr("Pull today"))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             val weekIdx = card.items.indices.filter { card.items[it].weekly }
             if (weekIdx.isNotEmpty()) {
                 Text(tr("Planned"), style = MaterialTheme.typography.titleMedium)
@@ -394,23 +540,41 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
             }
 
             val dayIdx = card.items.indices.filter { !card.items[it].weekly }
+            val secondaryDayCount = dayIdx.count { it != firstOpenDayIdx }
             val known = card.groups.map { it.name }.toSet()
-            dayIdx.filter { card.items[it].group !in known }.forEach { RowFor(it) }
-            card.groups.forEach { g ->
-                val idx = dayIdx.filter { card.items[it].group == g.name }
-                GroupHeader(
-                    g, idx.count { card.items[it].done }, idx.size,
-                    onToggle = { saveGroups(card.groups.map { x -> if (x.name == g.name) x.copy(collapsed = !x.collapsed) else x }) },
-                    onEdit = { groupDlg = GroupDlg(g, -1) }
-                )
-                if (!g.collapsed) {
-                    Column(
-                        Modifier.padding(start = 6.dp).drawBehind {
-                            drawRect(Color(g.color), size = Size(3.dp.toPx(), size.height))
-                        }.padding(start = 4.dp)
-                    ) {
-                        if (idx.isEmpty()) Text(tr("Empty. Use the ⋮ menu on a task to move it here."), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp))
-                        idx.forEach { RowFor(it) }
+            val showAllChecklist = checklistExpanded || (activePlanned == null && secondaryDayCount == 0)
+            if (secondaryDayCount > 0 || (activePlanned != null && dayIdx.isNotEmpty())) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { checklistExpanded = !checklistExpanded }.padding(vertical = 6.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        trf("Queued checklist items (%d)", if (activePlanned == null) secondaryDayCount else dayIdx.size),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(if (showAllChecklist) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null)
+                }
+            }
+            if (showAllChecklist) {
+                dayIdx.filter { card.items[it].group !in known && (activePlanned != null || it != firstOpenDayIdx) }.forEach { RowFor(it) }
+                card.groups.forEach { g ->
+                    val idx = dayIdx.filter { card.items[it].group == g.name }
+                    GroupHeader(
+                        g, idx.count { card.items[it].done }, idx.size,
+                        onToggle = { saveGroups(card.groups.map { x -> if (x.name == g.name) x.copy(collapsed = !x.collapsed) else x }) },
+                        onEdit = { groupDlg = GroupDlg(g, -1) }
+                    )
+                    if (!g.collapsed) {
+                        Column(
+                            Modifier.padding(start = 6.dp).drawBehind {
+                                drawRect(Color(g.color), size = Size(3.dp.toPx(), size.height))
+                            }.padding(start = 4.dp)
+                        ) {
+                            if (idx.isEmpty()) Text(tr("Empty. Use the ⋮ menu on a task to move it here."), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp))
+                            idx.forEach { RowFor(it) }
+                        }
                     }
                 }
             }
@@ -582,6 +746,31 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
             Voices.delete(ctx, card.items[i].voice)
             commit(card.items.toMutableList().also { l -> l[i] = l[i].copy(voice = f, voiceMs = ms) })
         } else Voices.delete(ctx, f)
+    }
+
+    editPlannedRewardFor?.let { t ->
+        var draft by remember(t.id) { mutableStateOf(t.reward.toString()) }
+        AlertDialog(
+            onDismissRequest = { editPlannedRewardFor = null },
+            title = { Text(tr("Edit treat reward")) },
+            text = {
+                OutlinedTextField(
+                    draft,
+                    { draft = it.filter(Char::isDigit).take(3) },
+                    label = { Text(tr("Reward (min)")) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val v = draft.toIntOrNull() ?: t.reward
+                    scope.launch { PlannerEngine.updateTaskReward(ctx, t.id, v) }
+                    editPlannedRewardFor = null
+                }) { Text(tr("Save")) }
+            },
+            dismissButton = { TextButton(onClick = { editPlannedRewardFor = null }) { Text(tr("Cancel")) } }
+        )
     }
 }
 

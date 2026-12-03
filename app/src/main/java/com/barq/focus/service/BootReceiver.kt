@@ -27,5 +27,6 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         Perms.ensureService(c)
         Reminders.rescheduleAll(c)
+        MidnightRolloverScheduler.scheduleAll(c)
     }
 }

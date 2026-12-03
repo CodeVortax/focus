@@ -50,6 +50,7 @@ import com.barq.focus.ui.theme.ThemeConfig
 import com.barq.focus.ui.theme.ThemeJson
 import com.barq.focus.ui.theme.ThemeParse
 import com.barq.focus.ui.theme.ThemePresets
+import com.barq.focus.ui.theme.neonBoxModifier
 
 /**
  * Look & theme: pick a preset, try it, apply it; export it as JSON, change it with any editor or AI, import it back.
@@ -163,9 +164,20 @@ fun ThemeScreen(store: Store, onBack: () -> Unit) {
 @Composable
 private fun PresetRow(p: ThemeConfig, selected: Boolean, previewing: Boolean, onClick: () -> Unit) {
     val c = p.colors
+    val isNeon = p.name.contains("neon", ignoreCase = true)
     Card(
-        Modifier.fillMaxWidth().clickable(onClick = onClick),
-        border = if (selected || previewing) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+        Modifier
+            .fillMaxWidth()
+            .then(
+                neonBoxModifier(
+                    color = Color(c.primary),
+                    cornerDp = 16.dp,
+                    glow = selected || previewing || isNeon,
+                    pulsing = selected || previewing
+                )
+            )
+            .clickable(onClick = onClick),
+        border = if ((selected || previewing) && !isNeon) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

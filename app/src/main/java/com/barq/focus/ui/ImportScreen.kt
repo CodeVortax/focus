@@ -92,7 +92,7 @@ fun ImportScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                tr("A .foc (or .fcs) file can be anything: the header decides. A video/audio becomes a treat, a PDF goes to the library, JSON with a \"focus\" header can be today's work, config, notes or a language."),
+                tr("A .foc (or .fcs) file can be anything: the header decides. A video/audio becomes a treat, a PDF goes to the library, JSON with a \"focus\" header can be today's work, a weekly plan, config, notes or a language."),
                 style = MaterialTheme.typography.bodyMedium
             )
             if (result.isNotEmpty()) Card(
@@ -127,6 +127,7 @@ fun ImportScreen(onBack: () -> Unit) {
             Text(tr("Export"), fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { saveFoc("focus-today", Foc.exportToday(ctx)) }) { Text(tr("Today .foc")) }
+                OutlinedButton(onClick = { saveFoc("focus-plan", Foc.exportPlan(ctx)) }) { Text(tr("Plan .foc")) }
                 OutlinedButton(onClick = { saveFoc("focus-config", Foc.exportConfig(ctx)) }) { Text(tr("Config .foc")) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
