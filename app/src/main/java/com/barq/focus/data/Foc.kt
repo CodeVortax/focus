@@ -70,6 +70,27 @@ object Foc {
         val freeDays: List<String>,
     )
 
+    data class ClearSpec(
+        val clearTasks: Boolean = false,
+        val clearPlan: Boolean = false,
+        val clearBlocks: Boolean = false,
+        val clearBacklog: Boolean = false,
+    ) {
+        val any get() = clearTasks || clearPlan || clearBlocks || clearBacklog
+    }
+
+    data class FocMutation(
+        val op: String, // "remove" | "replace" | "reschedule"
+        val subject: String,
+        val match: String,
+        val newTask: String = "",
+        val minutes: Int? = null,
+        val reward: Int? = null,
+        val timeHm: String? = null,
+        val toDate: String? = null,
+        val toDaysMask: Int? = null,
+    )
+
     fun sniffBytes(b: ByteArray): Kind {
         fun s(off: Int, str: String) = b.size >= off + str.length && String(b, off, str.length, Charsets.ISO_8859_1) == str
         val mkv = b.size >= 4 && b[0] == 0x1A.toByte() && b[1] == 0x45.toByte() && b[2] == 0xDF.toByte() && b[3] == 0xA3.toByte()
@@ -233,6 +254,78 @@ object Foc {
         )
     }
 
+    fun dedupeUpsertBlocks(existing: List<Block>, incoming: List<Block>, replace: Boolean = false): List<Block> {
+        fun key(b: Block) = "${b.name.trim().lowercase()}|${b.startMin}|${b.endMin}"
+        val out = ArrayList<Block>()
+        val seen = HashSet<String>()
+        if (!replace) {
+            for (b in existing) {
+                val k = key(b)
+                if (seen.add(k)) out += b
+            }
+        }
+        for (b in incoming) {
+            val k = key(b)
+            val idx = out.indexOfFirst { key(it) == k }
+            if (idx >= 0) {
+                out[idx] = b.copy(id = out[idx].id)
+            } else if (seen.add(k)) {
+                out += b
+            }
+        }
+        return out
+    }
+
+    fun parseClearSpec(o: JSONObject): ClearSpec {
+        if (o.optBoolean("clear_all", false)) {
+            return ClearSpec(clearTasks = true, clearPlan = true, clearBlocks = true, clearBacklog = true)
+        }
+        val arr = o.optJSONArray("clear") ?: return ClearSpec()
+        var tasks = false; var plan = false; var blocks = false; var backlog = false
+        for (i in 0 until arr.length()) {
+            when (arr.optString(i).trim().lowercase()) {
+                "all" -> { tasks = true; plan = true; blocks = true; backlog = true }
+                "tasks", "today" -> tasks = true
+                "plan", "recurring", "scheduled" -> plan = true
+                "blocks" -> blocks = true
+                "backlog" -> backlog = true
+            }
+        }
+        return ClearSpec(tasks, plan, blocks, backlog)
+    }
+
+    fun parseMutations(arr: JSONArray?): List<FocMutation> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<FocMutation>(arr.length())
+        for (i in 0 until arr.length()) {
+            val m = arr.optJSONObject(i) ?: continue
+            val op = m.optString("op").trim().lowercase()
+            if (op !in setOf("remove", "replace", "reschedule")) continue
+            val subject = m.optString("subject").trim()
+            val match = m.optString("match").trim()
+            if (subject.isEmpty() && match.isEmpty()) continue
+            val validTime = if (m.has("time")) {
+                m.optString("time").trim().let { if (it.isEmpty() || PlannerLogic.parseHmMinutes(it) != null) it else null }
+            } else null
+            val validDate = if (m.has("to_date")) {
+                m.optString("to_date").trim().takeIf { PlannerLogic.parseDate(it) != null }
+            } else null
+            val toDays = m.optJSONArray("to_days")?.let { parseDaysArray(it) }
+            out += FocMutation(
+                op = op,
+                subject = subject,
+                match = match,
+                newTask = m.optString("new_task").trim(),
+                minutes = if (m.has("minutes")) m.optInt("minutes").coerceIn(5, 600) else null,
+                reward = if (m.has("reward")) m.optInt("reward").coerceIn(0, 600) else null,
+                timeHm = validTime,
+                toDate = validDate,
+                toDaysMask = toDays,
+            )
+        }
+        return out
+    }
+
     // ---------------------------------------------------------------- import
     fun applyText(ctx: Context, raw: String): String {
         val text = stripCodeFence(raw).trimStart('\uFEFF')
@@ -327,18 +420,223 @@ object Foc {
                 )
             )
         }
-        store.saveBlocks(if (replace) out else store.blocks() + out)
+        store.saveBlocks(dedupeUpsertBlocks(store.blocks(), out, replace))
         return out.size
+    }
+
+    private fun executeClearSpec(ctx: Context, spec: ClearSpec, todayIso: String) {
+        if (!spec.any) return
+        val store = Store(ctx)
+        if (spec.clearBlocks) {
+            store.saveBlocks(emptyList())
+        }
+        if (spec.clearTasks) {
+            val updated = store.cards().map { c ->
+                if (c.type == CardType.STUDY) c.copy(items = emptyList()) else c
+            }
+            store.saveCards(updated)
+        }
+        runBlocking(Dispatchers.IO) {
+            val db = FocusPlannerDatabase.get(ctx)
+            val taskDao = db.scheduledTasks()
+            val ruleDao = db.recurringRules()
+            if (spec.clearTasks && spec.clearPlan && spec.clearBacklog) {
+                ruleDao.deleteAll()
+                taskDao.deleteAll()
+            } else {
+                if (spec.clearTasks) {
+                    taskDao.deleteStudyForDate(todayIso)
+                    taskDao.deleteHabitsForDate(todayIso)
+                }
+                if (spec.clearPlan) {
+                    ruleDao.deleteAll()
+                    taskDao.deleteStudyFromDate(todayIso)
+                }
+                if (spec.clearBacklog) {
+                    taskDao.deleteBacklog()
+                }
+            }
+        }
+    }
+
+    private fun executeMutations(ctx: Context, mutations: List<FocMutation>, todayIso: String): Int {
+        if (mutations.isEmpty()) return 0
+        var applied = 0
+        val store = Store(ctx)
+        val cards = store.cards().toMutableList()
+        var cardsDirty = false
+
+        fun matches(subj: String, taskText: String, m: FocMutation): Boolean {
+            val sOk = m.subject.isEmpty() || subj.equals(m.subject, ignoreCase = true)
+            val tOk = m.match.isEmpty() || taskText.contains(m.match, ignoreCase = true)
+            return sOk && tOk
+        }
+
+        runBlocking(Dispatchers.IO) {
+            val db = FocusPlannerDatabase.get(ctx)
+            val taskDao = db.scheduledTasks()
+            val ruleDao = db.recurringRules()
+
+            for (m in mutations) {
+                var hit = false
+                val openTasks = taskDao.getAllOpen()
+                for (t in openTasks) {
+                    if (!matches(t.subject, t.task, m)) continue
+                    when (m.op) {
+                        "remove" -> {
+                            taskDao.deleteById(t.id)
+                            hit = true
+                        }
+                        "replace" -> {
+                            taskDao.update(
+                                t.copy(
+                                    task = m.newTask.ifEmpty { t.task },
+                                    minutes = m.minutes ?: t.minutes,
+                                    reward = m.reward ?: t.reward,
+                                    timeHm = m.timeHm ?: t.timeHm,
+                                )
+                            )
+                            hit = true
+                        }
+                        "reschedule" -> {
+                            val newDate = m.toDate ?: PlannerLogic.addDays(maxOf(t.date, todayIso), 1)
+                            val openOnTarget = taskDao.getOpenForSubject(newDate, t.subject).filter { !it.isHabitAnchor && it.id != t.id }
+                            val newStatus = if (!t.isHabitAnchor && openOnTarget.none { it.status == TaskStatus.ACTIVE }) {
+                                TaskStatus.ACTIVE
+                            } else {
+                                TaskStatus.QUEUED
+                            }
+                            taskDao.update(
+                                t.copy(
+                                    date = newDate,
+                                    status = newStatus,
+                                    timeHm = m.timeHm ?: t.timeHm,
+                                    minutes = m.minutes ?: t.minutes,
+                                    reward = m.reward ?: t.reward,
+                                )
+                            )
+                            if (t.status == TaskStatus.ACTIVE && t.date != newDate) {
+                                val left = taskDao.getOpenForSubject(t.date, t.subject).filter { !it.isHabitAnchor }
+                                if (left.none { it.status == TaskStatus.ACTIVE }) {
+                                    left.firstOrNull { it.status == TaskStatus.QUEUED }?.let { taskDao.update(it.copy(status = TaskStatus.ACTIVE)) }
+                                }
+                            }
+                            hit = true
+                        }
+                    }
+                }
+
+                val rules = ruleDao.getAll()
+                for (r in rules) {
+                    if (!matches(r.subject, r.task, m)) continue
+                    when (m.op) {
+                        "remove" -> {
+                            ruleDao.deleteById(r.id)
+                            hit = true
+                        }
+                        "replace" -> {
+                            val nextMask = m.toDaysMask ?: r.daysMask
+                            ruleDao.update(
+                                r.copy(
+                                    task = m.newTask.ifEmpty { r.task },
+                                    minutes = m.minutes ?: r.minutes,
+                                    reward = m.reward ?: r.reward,
+                                    timeHm = m.timeHm ?: r.timeHm,
+                                    daysMask = nextMask,
+                                    daysCsv = PlannerLogic.maskToCsv(nextMask),
+                                )
+                            )
+                            hit = true
+                        }
+                        "reschedule" -> {
+                            if (m.toDaysMask != null || m.timeHm != null || m.minutes != null || m.reward != null) {
+                                val nextMask = m.toDaysMask ?: r.daysMask
+                                ruleDao.update(
+                                    r.copy(
+                                        daysMask = nextMask,
+                                        daysCsv = PlannerLogic.maskToCsv(nextMask),
+                                        timeHm = m.timeHm ?: r.timeHm,
+                                        minutes = m.minutes ?: r.minutes,
+                                        reward = m.reward ?: r.reward,
+                                    )
+                                )
+                                hit = true
+                            }
+                            if (m.toDate != null) {
+                                val open = taskDao.getOpenForSubject(m.toDate, r.subject).filter { !it.isHabitAnchor }
+                                if (!taskDao.existsBySubjectAndTask(m.toDate, r.subject, r.task)) {
+                                    taskDao.upsert(
+                                        ScheduledTaskEntity(
+                                            date = m.toDate,
+                                            subject = r.subject,
+                                            task = m.newTask.ifEmpty { r.task },
+                                            minutes = m.minutes ?: r.minutes,
+                                            reward = m.reward ?: r.reward,
+                                            timeHm = m.timeHm ?: r.timeHm,
+                                            bufferMin = r.bufferMin,
+                                            status = if (open.none { it.status == TaskStatus.ACTIVE }) TaskStatus.ACTIVE else TaskStatus.QUEUED,
+                                            isHabitAnchor = r.kind == RuleKind.HABIT,
+                                            ttsPrompt = r.ttsPrompt,
+                                            audioUri = r.audioUri,
+                                            sourceRuleId = r.id,
+                                        )
+                                    )
+                                }
+                                hit = true
+                            }
+                        }
+                    }
+                }
+
+                // Also update matching legacy FocusCard items
+                for (ci in cards.indices) {
+                    val c = cards[ci]
+                    if (c.type != CardType.STUDY) continue
+                    if (m.subject.isNotEmpty() && !c.title.equals(m.subject, ignoreCase = true)) continue
+                    val nextItems = ArrayList<Item>(c.items.size)
+                    var cardChanged = false
+                    for (item in c.items) {
+                        if (!matches(c.title, item.text, m)) {
+                            nextItems += item
+                            continue
+                        }
+                        when (m.op) {
+                            "remove" -> { cardChanged = true; hit = true }
+                            "replace" -> {
+                                nextItems += item.copy(text = m.newTask.ifEmpty { item.text })
+                                cardChanged = true; hit = true
+                            }
+                            "reschedule" -> {
+                                val moveAway = m.toDate == null || m.toDate != todayIso
+                                if (!moveAway) nextItems += item else { cardChanged = true; hit = true }
+                            }
+                        }
+                    }
+                    if (cardChanged) {
+                        cards[ci] = c.copy(items = nextItems)
+                        cardsDirty = true
+                    }
+                }
+                if (hit) applied++
+            }
+        }
+
+        if (cardsDirty) store.saveCards(cards)
+        return applied
     }
 
     private fun applyToday(ctx: Context, o: JSONObject, what: String): String {
         val store = Store(ctx)
+        val todayIso = PlannerLogic.todayIso(startHour = store.dayStartHour)
+        val clearSpec = parseClearSpec(o)
+        executeClearSpec(ctx, clearSpec, todayIso)
+        val mutationsApplied = executeMutations(ctx, parseMutations(o.optJSONArray("mutations")), todayIso)
+
         val cards = store.cards().toMutableList()
         var newCards = 0
         var tasks = 0
         var queuedTotal = 0
         val parsedSubjects = parseTodaySubjects(o)
-        val todayIso = PlannerLogic.todayIso()
 
         for ((i, sub) in parsedSubjects.withIndex()) {
             val allSubjTasks = sub.tasks.ifEmpty { sub.queue.take(1) }
@@ -347,7 +645,7 @@ object Foc {
                 val c = cards[idx]
                 val base = if (o.optBoolean("replace", false)) emptyList() else c.items
                 val have = base.map { it.text.lowercase() }.toSet()
-                val add = allSubjTasks.filter { it.lowercase() !in have }.map { Item(it, false) }
+                val add = allSubjTasks.filter { it.lowercase() !in have }.map { Item(it, false, paid = true) }
                 cards[idx] = c.copy(items = base + add, minutes = sub.minutes, reward = sub.reward)
                 tasks += add.size
             } else {
@@ -355,7 +653,7 @@ object Foc {
                     FocusCard(
                         System.currentTimeMillis() + i, sub.name, CardType.STUDY,
                         parseColor(sub.colorHex, PALETTE[cards.size % 4]), sub.minutes,
-                        allSubjTasks.map { Item(it, false) }, reward = sub.reward
+                        allSubjTasks.map { Item(it, false, paid = true) }, reward = sub.reward
                     )
                 )
                 newCards++; tasks += allSubjTasks.size
@@ -425,28 +723,28 @@ object Foc {
             val db = NotesDb.get(ctx)
             for (i in 0 until na.length()) {
                 val n = na.optJSONObject(i) ?: continue
-                val cl = n.optJSONArray("checklist")
-                val labels = n.optJSONArray("labels")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
-                db.save(
-                    Note(
-                        type = if (cl != null) 1 else 0, title = n.optString("title"), body = n.optString("text"),
-                        items = cl?.let { a -> (0 until a.length()).map { Item(a.optString(it), false) } } ?: emptyList(),
-                        labels = labels
-                    )
-                )
+                db.save(NotesParser.noteFromJson(n))
                 notes++
             }
         }
-        return if (queuedTotal > 0 || anchors.isNotEmpty()) {
-            trf("Imported for %s: %d subjects, %d queued, %d blocks, %d anchors", tr(what), newCards, tasks + queuedTotal, blocks, anchors.size)
-        } else {
-            trf("Imported for %s: %d new subjects, %d tasks, %d blocks, %d notes", tr(what), newCards, tasks, blocks, notes)
+        return when {
+            mutationsApplied > 0 && parsedSubjects.isEmpty() ->
+                trf("Applied %d schedule updates and %d blocks", mutationsApplied, blocks)
+            queuedTotal > 0 || anchors.isNotEmpty() ->
+                trf("Imported for %s: %d subjects, %d queued, %d blocks, %d anchors", tr(what), newCards, tasks + queuedTotal, blocks, anchors.size)
+            else ->
+                trf("Imported for %s: %d new subjects, %d tasks, %d blocks, %d notes", tr(what), newCards, tasks, blocks, notes)
         }
     }
 
     private fun applyPlan(ctx: Context, o: JSONObject): String {
+        val store = Store(ctx)
+        val todayIso = PlannerLogic.todayIso(startHour = store.dayStartHour)
+        val clearSpec = parseClearSpec(o)
+        executeClearSpec(ctx, clearSpec, todayIso)
+        val mutationsApplied = executeMutations(ctx, parseMutations(o.optJSONArray("mutations")), todayIso)
+
         val parsed = parsePlanJson(o)
-        val todayIso = PlannerLogic.todayIso()
         var insertedRules = 0
         var insertedScheduled = 0
 
@@ -528,10 +826,14 @@ object Foc {
         val allSubjects = (parsed.recurring.map { it.subject } + parsed.scheduled.map { it.subject }).distinct()
         PlannerEngine.ensureCardsForSubjects(ctx, allSubjects)
 
-        return trf(
-            "Imported plan: %d recurring rules, %d scheduled tasks, %d blocks",
-            insertedRules, insertedScheduled, blocks
-        )
+        return if (mutationsApplied > 0 && insertedRules == 0 && insertedScheduled == 0) {
+            trf("Applied %d schedule updates and %d blocks", mutationsApplied, blocks)
+        } else {
+            trf(
+                "Imported plan: %d recurring rules, %d scheduled tasks, %d blocks",
+                insertedRules, insertedScheduled, blocks
+            )
+        }
     }
 
     private fun applyConfig(ctx: Context, o: JSONObject): String {
@@ -685,7 +987,7 @@ object Foc {
     fun aiPrompt(ctx: Context): String {
         val names = Store(ctx).cards().filter { it.type == CardType.STUDY }.joinToString(", ") { it.title }
         return """You are helping me plan my Focus study schedule (.foc v2, ADHD-friendly One-Task Plate). Reply with ONLY one JSON object (no markdown, no explanation).
-Choose EITHER "today" (for today + background queue) OR "plan" (for weekly recurring templates + future dates + blocks):
+Choose "today", "plan", or use "mutations" / "clear" for targeted edits:
 
 Option A — Today (.foc v2):
 {"focus":"today","v":2,"replace":false,
@@ -701,10 +1003,19 @@ Option B — Multi-day / Weekly Plan (.foc v2):
  "blocks":[{"name":"Night Lock","from":"22:30","to":"23:59","days":["SUN","MON","TUE","WED","THU"],"lock":true,"strict":false,"allow":["phone","clock"]}],
  "free_days":["2026-12-11"]}
 
+Option C — Reset or Partial Mutations (can be included in "today" or "plan"):
+- Selective reset: "clear_all": true OR "clear": ["tasks","plan","blocks","backlog"]
+- Targeted edits: "mutations": [
+    {"op":"remove","subject":"Math","match":"Ch.1"},
+    {"op":"replace","subject":"Math","match":"Homework","new_task":"Homework Set B","minutes":45,"reward":10},
+    {"op":"reschedule","subject":"Physics","match":"Lecture","to_date":"2026-12-09","time":"17:00"}
+  ]
+
 Rules:
 - Put only ONE main item in "tasks" (to prevent overwhelm) and stage secondary steps in "queue".
 - days uses 3-letter uppercase codes: MON, TUE, WED, THU, FRI, SAT, SUN. Omit days for every day.
 - scheduled uses YYYY-MM-DD dates; reward = treat minutes earned.
+- blocks with "lock": false are rendered as calm Scheduled Events on the Daily Path.
 - Reuse my existing subject names when they match: ${names.ifEmpty { "(none yet)" }}
 What I want to plan: <write it here>"""
     }

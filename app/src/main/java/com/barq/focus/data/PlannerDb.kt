@@ -172,6 +172,24 @@ interface ScheduledTaskDao {
     @Query("DELETE FROM scheduled_tasks WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM scheduled_tasks WHERE date = :date AND isHabitAnchor = 0")
+    suspend fun deleteStudyForDate(date: String)
+
+    @Query("DELETE FROM scheduled_tasks WHERE date >= :fromDate AND isHabitAnchor = 0")
+    suspend fun deleteStudyFromDate(fromDate: String)
+
+    @Query("DELETE FROM scheduled_tasks WHERE status = 'BACKLOG'")
+    suspend fun deleteBacklog()
+
+    @Query("DELETE FROM scheduled_tasks WHERE date = :date AND isHabitAnchor = 1")
+    suspend fun deleteHabitsForDate(date: String)
+
+    @Query("DELETE FROM scheduled_tasks")
+    suspend fun deleteAll()
+
+    @Query("SELECT * FROM scheduled_tasks WHERE status != 'DONE' ORDER BY date ASC, sortOrder ASC, id ASC")
+    suspend fun getAllOpen(): List<ScheduledTaskEntity>
+
     @Query("UPDATE scheduled_tasks SET reward = :reward WHERE id = :id")
     suspend fun updateReward(id: Long, reward: Int)
 
@@ -199,11 +217,17 @@ interface RecurringRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rules: List<RecurringRuleEntity>)
 
+    @Update
+    suspend fun update(rule: RecurringRuleEntity)
+
     @Query("UPDATE recurring_rules SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)
 
     @Query("DELETE FROM recurring_rules WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM recurring_rules")
+    suspend fun deleteAll()
 }
 
 @Dao

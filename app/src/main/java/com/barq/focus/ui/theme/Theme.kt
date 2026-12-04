@@ -74,7 +74,7 @@ private val PixelShapes = Shapes(
 
 @Composable
 fun FocusTheme(
-    darkTheme: Boolean = when (AppTheme.mode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() },
+    darkTheme: Boolean = when (AppTheme.mode) { 1 -> false; 2, 3 -> true; else -> isSystemInDarkTheme() },
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
@@ -84,7 +84,8 @@ fun FocusTheme(
     val cfg = AppTheme.effective
     val systemDark = isSystemInDarkTheme()
     val dark = cfg?.isDark(systemDark) ?: darkTheme
-    val colorScheme = when {
+    val amoled = cfg == null && AppTheme.mode == 3
+    val baseScheme = when {
         cfg != null -> cfg.palette(systemDark).toScheme(dark)
         accent != 0 -> accentScheme(androidx.compose.ui.graphics.Color(accent), dark)
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
@@ -93,6 +94,7 @@ fun FocusTheme(
         dark -> DarkColors
         else -> creamy(LightColors, GoogleBlue)
     }
+    val colorScheme = if (amoled) amoledify(baseScheme) else baseScheme
 
     // keep status/navigation bar icons readable when the app theme differs from the system one
     val view = androidx.compose.ui.platform.LocalView.current
@@ -171,6 +173,17 @@ private fun accentScheme(a: Color, dark: Boolean): ColorScheme {
     )
     return if (dark) out else creamy(out, a)
 }
+
+private fun amoledify(s: ColorScheme): ColorScheme = s.copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceContainerLowest = Color(0xFF060608),
+    surfaceContainerLow = Color(0xFF0A0A0D),
+    surfaceContainer = Color(0xFF0F0F14),
+    surfaceContainerHigh = Color(0xFF14141B),
+    surfaceContainerHighest = Color(0xFF1A1A22),
+    surfaceVariant = Color(0xFF16161D),
+)
 
 /** The Material colour roles built from a theme's eleven colours. Text colours are validated for contrast before a theme can be applied. */
 private fun ThemeColors.toScheme(dark: Boolean): ColorScheme {

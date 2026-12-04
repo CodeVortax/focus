@@ -55,7 +55,7 @@ val CardSwatches = listOf(
 object AppTheme {
     var accent by androidx.compose.runtime.mutableIntStateOf(0)
 
-    /** 0 = follow the system, 1 = always light, 2 = always dark. */
+    /** 0 = follow the system, 1 = always light, 2 = always dark, 3 = pitch-black AMOLED. */
     var mode by androidx.compose.runtime.mutableIntStateOf(0)
 
     /** The saved design theme (null = Focus's own look, with the accent and light/dark choices above). */

@@ -139,6 +139,7 @@ object Reminders {
                     .addAction(0, tr("Done"), pending(c, ACTION_DONE, e.id))
                     .build()
             )
+            if (e.id >= 800_000_000L) SoundCueManager.play(c, SoundCue.HABIT_ANCHOR)
         } catch (_: Exception) {}
     }
 
@@ -162,6 +163,7 @@ object Reminders {
             )
         } catch (_: Exception) {}
         val store = Store(c)
+        if (e.id >= 800_000_000L) SoundCueManager.play(c, SoundCue.HABIT_ANCHOR)
         val ttsText = if (e.ttsPrompt.isNotBlank()) e.ttsPrompt else trf("%s. It's time, buddy!", e.title)
         Alerts.run(c, e.audioUri, EventRules.RING_SEC, if (store.speak) ttsText else null, speakFirst = e.ttsPrompt.isNotBlank())
     }

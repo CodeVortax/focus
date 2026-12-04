@@ -168,9 +168,10 @@ class Overlay private constructor(private val ctx: Context) {
         }
         val night = when (s.themeMode) {
             1 -> false
-            2 -> true
+            2, 3 -> true
             else -> (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         }
+        val amoled = s.themeMode == 3
         val accent = s.accent
         val dynamic = accent == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         val raw = when {
@@ -179,11 +180,19 @@ class Overlay private constructor(private val ctx: Context) {
             else -> 0xFF4285F4.toInt()
         }
         if (night) {
-            val bg = if (dynamic) sys(android.R.color.system_neutral1_900, 0xFF131318.toInt()) else 0xFF131318.toInt()
-            val on = if (dynamic) sys(android.R.color.system_neutral1_100, 0xFFE3E2E6.toInt()) else 0xFFE3E2E6.toInt()
-            val dim = if (dynamic) sys(android.R.color.system_neutral2_200, 0xFFB0B4C0.toInt()) else 0xFFB0B4C0.toInt()
-            val track = if (dynamic) sys(android.R.color.system_neutral2_700, 0xFF2A2B31.toInt()) else 0xFF2A2B31.toInt()
-            val onP = if (dynamic) sys(android.R.color.system_accent1_800, 0xFFFFFFFF.toInt()) else 0xFFFFFFFF.toInt()
+            val bg = when {
+                amoled -> 0xFF000000.toInt()
+                dynamic -> sys(android.R.color.system_neutral1_900, 0xFF131318.toInt())
+                else -> 0xFF131318.toInt()
+            }
+            val on = if (dynamic && !amoled) sys(android.R.color.system_neutral1_100, 0xFFE3E2E6.toInt()) else 0xFFE3E2E6.toInt()
+            val dim = if (dynamic && !amoled) sys(android.R.color.system_neutral2_200, 0xFFB0B4C0.toInt()) else 0xFFB0B4C0.toInt()
+            val track = when {
+                amoled -> 0xFF16161D.toInt()
+                dynamic -> sys(android.R.color.system_neutral2_700, 0xFF2A2B31.toInt())
+                else -> 0xFF2A2B31.toInt()
+            }
+            val onP = if (dynamic && !amoled) sys(android.R.color.system_accent1_800, 0xFFFFFFFF.toInt()) else 0xFFFFFFFF.toInt()
             return Pal(bg, on, dim, track, raw, onP)
         }
         // light: the same calm beige-grey as the app, never pure white; accent muted toward warm grey

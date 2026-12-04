@@ -70,11 +70,20 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.toArgb
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.barq.focus.data.Note
 import com.barq.focus.data.NotesDb
 import com.barq.focus.data.Store
 import com.barq.focus.data.tr
 import com.barq.focus.data.trf
+import com.barq.focus.ui.theme.CardSwatches
 import com.barq.focus.ui.theme.FocusBrandFont
 import com.barq.focus.ui.theme.FocusNoteFont
 
@@ -98,11 +107,13 @@ fun NotesScreen(store: Store, onOpen: (Long, Int) -> Unit, onBack: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var label by remember { mutableStateOf<String?>(null) }
-    var grid by remember { mutableStateOf(store.notesGrid) }
+    var grid by rememberSaveable { mutableStateOf(store.notesGrid) }
+    LifecycleResumeEffect(Unit) { grid = store.notesGrid; rev++; onPauseOrDispose {} }
     var sort by remember { mutableIntStateOf(store.notesSort) }
     var actions by remember { mutableStateOf<Note?>(null) }
     var picked by remember { mutableStateOf<Set<Long>>(emptySet()) }       // selection mode: ids of the selected notes
     val selecting = picked.isNotEmpty()
+    var showBulkColors by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -169,6 +180,7 @@ fun NotesScreen(store: Store, onOpen: (Long, Int) -> Unit, onBack: () -> Unit) {
                             }
                             ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), tr("Share")))
                         }) { Icon(Icons.Default.Share, tr("Share")) }
+                        IconButton(onClick = { showBulkColors = true }) { Icon(Icons.Default.Palette, tr("Color")) }
                         IconButton(onClick = { val allPinned = chosen().all { it.pinned }; each { it.copy(pinned = !allPinned) } }) { Icon(Icons.Default.Star, tr("Pin")) }
                         IconButton(onClick = { val un = mode == "archive"; each { it.copy(archived = !un) } }) {
                             Icon(if (mode == "archive") Icons.Default.Unarchive else Icons.Default.Archive, tr("Archive"))
@@ -293,7 +305,14 @@ fun NotesScreen(store: Store, onOpen: (Long, Int) -> Unit, onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalItemSpacing = 10.dp
                     ) {
                         items(shown, key = { it.id }) { n ->
-                            NoteCard(n, n.id in picked, { if (selecting) picked = if (n.id in picked) picked - n.id else picked + n.id else if (mode == "trash") actions = n else onOpen(n.id, n.type) }, { picked = picked + n.id }) { idx -> toggleItem(n, idx) }
+                            NoteCard(
+                                n = n,
+                                selected = n.id in picked,
+                                selecting = selecting,
+                                onClick = { if (selecting) picked = if (n.id in picked) picked - n.id else picked + n.id else if (mode == "trash") actions = n else onOpen(n.id, n.type) },
+                                onLong = { picked = picked + n.id },
+                                onToggle = { idx -> toggleItem(n, idx) }
+                            )
                         }
                     }
                 } else {
@@ -303,7 +322,14 @@ fun NotesScreen(store: Store, onOpen: (Long, Int) -> Unit, onBack: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(shown, key = { it.id }) { n ->
-                            NoteCard(n, n.id in picked, { if (selecting) picked = if (n.id in picked) picked - n.id else picked + n.id else if (mode == "trash") actions = n else onOpen(n.id, n.type) }, { picked = picked + n.id }) { idx -> toggleItem(n, idx) }
+                            NoteCard(
+                                n = n,
+                                selected = n.id in picked,
+                                selecting = selecting,
+                                onClick = { if (selecting) picked = if (n.id in picked) picked - n.id else picked + n.id else if (mode == "trash") actions = n else onOpen(n.id, n.type) },
+                                onLong = { picked = picked + n.id },
+                                onToggle = { idx -> toggleItem(n, idx) }
+                            )
                         }
                     }
                 }
@@ -341,11 +367,45 @@ fun NotesScreen(store: Store, onOpen: (Long, Int) -> Unit, onBack: () -> Unit) {
             }
         )
     }
+    if (showBulkColors) {
+        AlertDialog(
+            onDismissRequest = { showBulkColors = false },
+            title = { Text(tr("Note color")) },
+            text = {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape)
+                            .border(1.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                            .clickable { each { it.copy(color = 0) }; showBulkColors = false }
+                    )
+                    CardSwatches.forEach { c ->
+                        val argb = c.toArgb()
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).background(c)
+                                .clickable { each { it.copy(color = argb) }; showBulkColors = false }
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showBulkColors = false }) { Text(tr("Cancel")) } }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NoteCard(n: Note, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit, onToggle: (Int) -> Unit) {
+private fun NoteCard(
+    n: Note,
+    selected: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLong: () -> Unit,
+    onToggle: (Int) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     val tint = if (n.color == 0) MaterialTheme.colorScheme.surfaceVariant else Color(n.color).copy(alpha = 0.22f)
     Column(
@@ -361,12 +421,20 @@ private fun NoteCard(n: Note, selected: Boolean, onClick: () -> Unit, onLong: ()
             .combinedClickable(onClick = onClick, onLongClick = onLong).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (n.title.isNotBlank() || n.pinned) Row(verticalAlignment = Alignment.Top) {
+        if (n.title.isNotBlank() || n.pinned || selected) Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 n.title, Modifier.weight(1f), style = noteTitleStyle(),
                 textAlign = TextAlign.Start, maxLines = 2, overflow = TextOverflow.Ellipsis
             )
             if (n.pinned) Icon(Icons.Default.Star, "Pinned", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            if (selected) {
+                Box(
+                    Modifier.size(20.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                }
+            }
         }
         if (n.type == 0) {
             if (n.body.isNotBlank()) Text(
@@ -379,11 +447,14 @@ private fun NoteCard(n: Note, selected: Boolean, onClick: () -> Unit, onLong: ()
                 Row(verticalAlignment = Alignment.Top) {
                     Text(
                         if (item.done) "●" else "○",
-                        Modifier.clickable { onToggle(idx) }.padding(end = 10.dp, top = 2.dp, bottom = 2.dp),
+                        Modifier
+                            .let { m -> if (!selecting) m.clickable { onToggle(idx) } else m }
+                            .padding(end = 10.dp, top = 2.dp, bottom = 2.dp),
                         style = noteBodyStyle()
                     )
                     Text(
-                        item.text, Modifier.weight(1f).clickable { expanded = !expanded },
+                        item.text,
+                        Modifier.weight(1f).let { m -> if (!selecting) m.clickable { expanded = !expanded } else m },
                         style = noteBodyStyle().copy(textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None),
                         textAlign = TextAlign.Start,
                         maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
@@ -393,14 +464,17 @@ private fun NoteCard(n: Note, selected: Boolean, onClick: () -> Unit, onLong: ()
             }
             if (vis.size > 6 || vis.any { it.value.text.length > 40 }) Text(
                 if (expanded) tr("Show less") else if (vis.size > 6) trf("+%d more", vis.size - 6) else tr("Show full text"),
-                Modifier.clickable { expanded = !expanded }, style = MaterialTheme.typography.labelLarge,
+                Modifier.let { m -> if (!selecting) m.clickable { expanded = !expanded } else m },
+                style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary
             )
         }
         if (n.labels.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             n.labels.take(3).forEach {
                 Text(
-                    it, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                    it,
+                    style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
+                    maxLines = 1,
                     modifier = Modifier.clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                         .padding(horizontal = 8.dp, vertical = 2.dp)

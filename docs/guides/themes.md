@@ -29,13 +29,18 @@ Keys that start with `_` (`_about`, `_fields`) are notes for humans and AIs; the
 
 The error card lists the first eight problems in plain words. The saved theme stays as it was.
 
+## Presets
+
+Focus ships 7 presets: **Calm Sage**, **Midnight**, **Warm Paper**, **Ocean**, **Lavender**, **Minimal Monochrome**, and **Neon OLED** (pitch-black OLED background `#04040A` with glowing cyan/magenta/violet neon card frames).
+
 ## Where it applies
 
 - All Compose screens: colours, card radius (through the Material shape scale, so dialogs and chips follow), text scale.
+- Glowing neon boxes (`ui/theme/Neon.kt` — `neonBoxModifier`): when **Neon OLED** is active (or subtly on other themes), primary cards on Home, Subject, and Calendar display luminous border strokes and corner/ambient glow.
 - The gate, the not-free screen and the Shorts gate (they are drawn with plain views, so they read the same JSON): colours, the supportive line on/off, still or breathing orb.
 - Home: greeting, progress card, spacing, the Start button's weight and radius.
 - Material buttons elsewhere keep their pill shape; only the home Start button uses `buttonRadius`.
-- `success` and `warning` are stored and exported for screens that want them; no existing screen uses them yet.
+- `success` and `warning` are stored and used across status pills, completion accents, and calendar indicators.
 - While a theme is applied it replaces the accent and light/dark choices from Setup. Choose **Focus default** to go back to those.
 
 ## Using an AI
@@ -48,4 +53,4 @@ If the AI breaks a rule (a faint colour, an extra field), Focus tells you which 
 
 ## For developers
 
-`ui/theme/ThemeConfig.kt` is plain Kotlin (model, `ThemeJson.parse`/`toJson`, presets); `ThemeJsonTest` covers it on the JVM. `AppTheme.saved` and `AppTheme.preview` are Compose state read by `FocusTheme`; the overlay parses `Store.themeJson` itself because it has no Compose host. To add a field: add it to `ThemeConfig`, `parse`, `toJson`, the presets, and a test.
+`ui/theme/ThemeConfig.kt` is plain Kotlin (model, `ThemeJson.parse`/`toJson`, presets) and `ui/theme/Neon.kt` defines `neonBoxModifier`; `ThemeJsonTest` covers the parser on the JVM. `AppTheme.saved` and `AppTheme.preview` are Compose state read by `FocusTheme`; the overlay parses `Store.themeJson` itself because it has no Compose host. To add a field: add it to `ThemeConfig`, `parse`, `toJson`, the presets, and a test.

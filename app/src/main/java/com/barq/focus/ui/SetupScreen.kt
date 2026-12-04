@@ -70,7 +70,9 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
@@ -91,12 +93,14 @@ import com.barq.focus.data.Store
 import com.barq.focus.service.Episteme
 import com.barq.focus.service.Perms
 import com.barq.focus.service.Reminders
+import com.barq.focus.service.SoundCue
+import com.barq.focus.service.SoundCueManager
 
 import com.barq.focus.data.EpLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
     val ctx = LocalContext.current
@@ -138,6 +142,17 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
                 val n = withContext(Dispatchers.IO) { EpLock.restoreFolder(ctx, u, store) }
                 Toast.makeText(ctx, trf("Restored %d files", n), Toast.LENGTH_LONG).show()
             }
+        }
+    }
+    var cueRev by remember { mutableIntStateOf(0) }
+    var pickingCueKey by remember { mutableStateOf<String?>(null) }
+    val cueAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? ->
+        val key = pickingCueKey
+        pickingCueKey = null
+        if (u != null && key != null) {
+            try { ctx.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            store.setCueUri(key, u.toString())
+            cueRev++
         }
     }
 
@@ -360,6 +375,69 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
                 }
             }
 
+            Group("cues", Icons.Default.Notifications, "Sound cues", "Gentle audio cues for focus starts, tasks, habits and warnings") {
+                var cuesOn by remember { mutableStateOf(store.soundCuesOn) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Semantic sound cues"), fontWeight = FontWeight.SemiBold)
+                        Text(tr("Subtle chimes (<1s) that reinforce focus transitions"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = cuesOn, onCheckedChange = { cuesOn = it; store.soundCuesOn = it })
+                }
+                HorizontalDivider()
+                key(cueRev) {
+                    SoundCue.entries.forEachIndexed { idx, cue ->
+                        var enabled by remember(cue.key, cueRev) { mutableStateOf(store.cueEnabled(cue.key)) }
+                        val customUri = remember(cue.key, cueRev) { store.cueUri(cue.key) }
+                        val audioLabel = remember(customUri) {
+                            if (customUri.isBlank()) null
+                            else try {
+                                ctx.contentResolver.query(Uri.parse(customUri), null, null, null, null)?.use { c ->
+                                    if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME)) else null
+                                } ?: android.media.RingtoneManager.getRingtone(ctx, Uri.parse(customUri))?.getTitle(ctx)
+                            } catch (_: Exception) { null } ?: "Custom"
+                        }
+                        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(tr(cue.label), style = MaterialTheme.typography.titleSmall)
+                                    Text(tr(cue.desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        audioLabel ?: tr("Bundled chime"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Switch(
+                                    checked = enabled,
+                                    enabled = cuesOn,
+                                    onCheckedChange = { enabled = it; store.setCueEnabled(cue.key, it) }
+                                )
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                AssistChip(
+                                    onClick = { SoundCueManager.play(ctx, cue, forcePreview = true) },
+                                    label = { Text(tr("Preview"), maxLines = 1, softWrap = false) },
+                                    leadingIcon = { Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp)) }
+                                )
+                                OutlinedButton(onClick = {
+                                    pickingCueKey = cue.key
+                                    cueAudioPicker.launch(arrayOf("audio/*"))
+                                }) {
+                                    Text(tr("Pick audio"), maxLines = 1, softWrap = false)
+                                }
+                                if (customUri.isNotBlank()) {
+                                    TextButton(onClick = { store.setCueUri(cue.key, ""); cueRev++ }) {
+                                        Text(tr("Reset"), maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
+                        if (idx < SoundCue.entries.lastIndex) HorizontalDivider()
+                    }
+                }
+            }
+
             Group("companion", Icons.Default.Star, "Study companion", "Short kind lines on the gate and the timer") {
                 var on by remember { mutableStateOf(store.supportOn) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -416,12 +494,21 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
             }
 
             Group("look", Icons.Default.Palette, "Colour and theme", "App colour, light or dark") {
+                var showCustomAccent by remember { mutableStateOf(false) }
+                var hexInput by remember(showCustomAccent) {
+                    mutableStateOf(
+                        if (AppTheme.accent != 0) String.format(java.util.Locale.US, "#%06X", 0xFFFFFF and AppTheme.accent)
+                        else "#4285F4"
+                    )
+                }
+                val isCustomAccent = AppTheme.accent != 0 && CardSwatches.none { it.toArgb() == AppTheme.accent }
+
                 Text(tr("App colour"), fontWeight = FontWeight.SemiBold)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = AppTheme.accent == 0,
                         onClick = { AppTheme.accent = 0; store.accent = 0 },
-                        label = { Text(tr("System")) }
+                        label = { Text(tr("System"), maxLines = 1, softWrap = false) }
                     )
                     CardSwatches.forEach { c ->
                         val argb = c.toArgb()
@@ -431,22 +518,73 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
                                 .clickable { AppTheme.accent = argb; store.accent = argb }
                         )
                     }
+                    FilterChip(
+                        selected = isCustomAccent,
+                        onClick = { showCustomAccent = true },
+                        label = { Text(tr("Custom…"), maxLines = 1, softWrap = false) },
+                        leadingIcon = if (isCustomAccent) {
+                            { Box(Modifier.size(14.dp).clip(CircleShape).background(Color(AppTheme.accent))) }
+                        } else null
+                    )
+                }
+                if (showCustomAccent) {
+                    val parsedHex = remember(hexInput) {
+                        val clean = hexInput.trim().let { if (it.startsWith("#")) it else "#$it" }
+                        if (Regex("^#[0-9A-Fa-f]{6}$").matches(clean)) {
+                            try { android.graphics.Color.parseColor(clean) } catch (_: Exception) { null }
+                        } else null
+                    }
+                    AlertDialog(
+                        onDismissRequest = { showCustomAccent = false },
+                        title = { Text(tr("Custom colour")) },
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Box(
+                                    Modifier.size(40.dp).clip(CircleShape)
+                                        .background(parsedHex?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceVariant)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                )
+                                OutlinedTextField(
+                                    value = hexInput,
+                                    onValueChange = { hexInput = it.take(9) },
+                                    label = { Text(tr("Hex colour (#RRGGBB)"), maxLines = 1, softWrap = false) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = parsedHex != null,
+                                onClick = {
+                                    parsedHex?.let { argb ->
+                                        AppTheme.accent = argb
+                                        store.accent = argb
+                                        showCustomAccent = false
+                                    }
+                                }
+                            ) { Text(tr("Apply")) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showCustomAccent = false }) { Text(tr("Cancel")) }
+                        }
+                    )
                 }
                 Text(tr("Menu side"), fontWeight = FontWeight.SemiBold)
                 var menuSide by remember { mutableStateOf(store.menuSide) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(0 to "Follow language", 1 to "Left", 2 to "Right").forEach { (m, n) ->
-                        FilterChip(selected = menuSide == m, onClick = { menuSide = m; store.menuSide = m }, label = { Text(tr(n)) })
+                        FilterChip(selected = menuSide == m, onClick = { menuSide = m; store.menuSide = m }, label = { Text(tr(n), maxLines = 1, softWrap = false) })
                     }
                 }
                 Text(tr("Theme"), fontWeight = FontWeight.SemiBold)
                 var themeMode by remember { mutableStateOf(store.themeMode) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0 to "Follow system", 1 to "Light", 2 to "Dark").forEach { (m, n) ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "Follow system", 1 to "Light", 2 to "Dark", 3 to "Pitch-black AMOLED").forEach { (m, n) ->
                         FilterChip(
                             selected = themeMode == m,
                             onClick = { themeMode = m; store.themeMode = m; AppTheme.mode = m },
-                            label = { Text(tr(n)) }
+                            label = { Text(tr(n), maxLines = 1, softWrap = false) }
                         )
                     }
                 }

@@ -128,6 +128,29 @@ All `v1` payloads remain 100% compatible with `v2`.
 - `scheduled` binds tasks and custom treat rewards (`reward` minutes) to future `YYYY-MM-DD` dates.
 - Unfinished tasks from previous days are rolled into a **Backlog Pool** instead of piling onto Today's plate, feeding at most 1 item back at a time.
 - `free_days` flags low-commitment days used by **Next Free Slot** one-tap rescheduling.
+- `blocks` are upserted by `(name, from, to)` so repeated imports update rather than duplicate windows; `"lock": false` renders as a calm scheduled event rather than a red app lock.
+
+### Resetting & Partial Mutations (`v2`)
+
+Both `"today"` and `"plan"` accept optional reset and partial edit fields before new entries are applied:
+
+```json
+{
+  "focus": "plan",
+  "v": 2,
+  "clear_all": false,
+  "clear": ["tasks", "plan", "blocks", "backlog"],
+  "mutations": [
+    { "op": "remove", "subject": "Math", "match": "Ch.1" },
+    { "op": "replace", "subject": "Math", "match": "Homework", "new_task": "Homework Set B", "minutes": 45, "reward": 10 },
+    { "op": "reschedule", "subject": "Physics", "match": "Lecture", "to_date": "2026-12-09", "time": "17:00" }
+  ]
+}
+```
+
+- `"clear_all": true` clears tasks, recurring rules, scheduled tasks, blocks, and backlog before importing.
+- `"clear"` selectively resets `"tasks"`, `"plan"`, `"blocks"`, `"backlog"`, or `"all"`.
+- `"mutations"` applies `"remove"`, `"replace"`, or `"reschedule"` (`to_date` or `to_days`) matched by `"subject"` and `"match"` keyword without wiping unrelated data.
 
 ### Config
 
@@ -143,11 +166,11 @@ All `v1` payloads remain 100% compatible with `v2`.
              { "title": "To buy", "checklist": ["milk", "bread"] } ] }
 ```
 
-A note with `checklist` becomes a checklist note.
+Both native Focus backup fields (`"body"`, `"items": [{"t", "d"}]`, `"type"`) and simplified AI fields (`"text"`, `"checklist": [...]`, hex `"color"`, `"labels"`) are accepted. A note with `"checklist"` becomes a checklist note.
 
 ## Asking an AI to plan your day or week
 
-Open **Import / Export (.foc)** and press **Copy AI prompt** — the built-in `v2` template teaches any external AI to output either `"today"` (with `tasks` + `queue` + `habit_anchors`) or `"plan"` (with `recurring` + `scheduled` + `blocks` + `free_days`). Paste the reply under **Paste (from any AI)** and press **Import pasted**, or share the file straight into Focus.
+Open **Import / Export (.foc)** and press **Copy AI prompt** — the built-in `v2` template teaches any external AI to output either `"today"` (with `tasks` + `queue` + `habit_anchors`) or `"plan"` (with `recurring` + `scheduled` + `blocks` + `free_days`) plus optional `"clear"` / `"mutations"`. Paste the reply under **Paste (from any AI)** and press **Import pasted**, or share the file straight into Focus.
 
 ## Exporting
 
@@ -155,5 +178,6 @@ Under **Export**: **Today .foc**, **Plan .foc**, **Config .foc**, **Notes .foc**
 
 ## Source
 
-- `data/Foc.kt`: `sniffBytes`, `kindOfText`, `parsePlanJson`, `parseTodaySubjects`, `parseHabitAnchors`, `applyText`, `applyUri`, `exportToday`, `exportPlan`, `aiPrompt`.
+- `data/Foc.kt`: `sniffBytes`, `kindOfText`, `parsePlanJson`, `parseTodaySubjects`, `parseHabitAnchors`, `dedupeUpsertBlocks`, `parseClearSpec`, `parseMutations`, `applyText`, `applyUri`, `exportToday`, `exportPlan`, `aiPrompt`.
+- `data/NotesDb.kt`: `NotesParser.noteFromJson` dual-schema note JSON parser.
 - `data/PlannerDb.kt`, `data/PlannerLogic.kt`, `data/PlannerEngine.kt`: Room storage, Daily Path timeline, Backlog smart rollover, and One-Task Plate coordination.

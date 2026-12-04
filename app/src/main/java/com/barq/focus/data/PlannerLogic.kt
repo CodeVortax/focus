@@ -255,12 +255,154 @@ object PlannerLogic {
         val reward: Int = 0,
         val isActive: Boolean = false,
         val status: String = "",
+        val locked: Boolean = false,
     )
 
     /**
-     * Builds a glanceable time-ordered Daily Path timeline for [dateIso] (06:00..23:00 default window),
-     * combining fixed commitments/commute buffers, active app-lock blocks, habit anchors,
-     * timed study tasks, and calculated open focus windows >= 25 minutes.
+     * Projects active [RecurringRuleEntity] study items onto [dateIso] alongside materialized [tasksForDate],
+     * avoiding duplicates by sourceRuleId or (subject, task), and maintaining the One-Task Plate invariant
+     * (at most 1 ACTIVE study task per subject; extras are QUEUED).
+     * Virtual projected tasks receive negative IDs (`-100_000L - rule.id`).
+     */
+    fun projectTasksForDate(
+        dateIso: String,
+        tasksForDate: List<ScheduledTaskEntity>,
+        rules: List<RecurringRuleEntity>,
+    ): List<ScheduledTaskEntity> {
+        val out = tasksForDate.toMutableList()
+        val seenRuleIds = tasksForDate.mapNotNull { it.sourceRuleId.takeIf { id -> id > 0L } }.toHashSet()
+        val seenSubjectTask = tasksForDate.map { "${it.subject.trim().lowercase()}|${it.task.trim().lowercase()}" }.toHashSet()
+
+        for (r in rules) {
+            if (!r.enabled || r.kind != RuleKind.STUDY) continue
+            if (!matchesDay(r.daysMask, dateIso)) continue
+            if (r.id in seenRuleIds) continue
+            val key = "${r.subject.trim().lowercase()}|${r.task.trim().lowercase()}"
+            if (key in seenSubjectTask) continue
+            seenRuleIds += r.id
+            seenSubjectTask += key
+            out += ScheduledTaskEntity(
+                id = -100_000L - r.id,
+                date = dateIso,
+                subject = r.subject,
+                task = r.task,
+                minutes = r.minutes.coerceIn(5, 600),
+                reward = r.reward.coerceIn(0, 600),
+                timeHm = r.timeHm,
+                bufferMin = r.bufferMin.coerceIn(0, 180),
+                status = TaskStatus.QUEUED,
+                isHabitAnchor = false,
+                ttsPrompt = r.ttsPrompt,
+                audioUri = r.audioUri,
+                sourceRuleId = r.id,
+                sortOrder = parseHmMinutes(r.timeHm) ?: (10_000 + out.size),
+            )
+        }
+
+        // Ensure One-Task Plate invariant: at most 1 ACTIVE open study task per subject
+        val studyIndicesBySubj = LinkedHashMap<String, MutableList<Int>>()
+        out.forEachIndexed { idx, t ->
+            if (!t.isHabitAnchor && t.status != TaskStatus.DONE && t.status != TaskStatus.BACKLOG) {
+                studyIndicesBySubj.getOrPut(t.subject.trim().lowercase()) { ArrayList() }.add(idx)
+            }
+        }
+        studyIndicesBySubj.values.forEach { indices ->
+            val activeIndices = indices.filter { out[it].status == TaskStatus.ACTIVE }
+            if (activeIndices.isEmpty()) {
+                val first = indices.first()
+                out[first] = out[first].copy(status = TaskStatus.ACTIVE)
+            } else if (activeIndices.size > 1) {
+                activeIndices.drop(1).forEach { extra ->
+                    out[extra] = out[extra].copy(status = TaskStatus.QUEUED)
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Unified Today progress across legacy card checklists and Room [ScheduledTaskEntity] rows without double counting.
+     */
+    fun unifiedProgress(cards: List<FocusCard>, todayPlanned: List<ScheduledTaskEntity>): Pair<Int, Int> {
+        val studyCards = cards.filter { it.type == CardType.STUDY }
+        val plannedStudy = todayPlanned.filter { !it.isHabitAnchor && it.status != TaskStatus.BACKLOG }
+        var doneCount = 0
+        var totalCount = 0
+
+        val matchedPlanIds = HashSet<Long>()
+        for (c in studyCards) {
+            val cardPlan = plannedStudy.filter { it.subject.equals(c.title, ignoreCase = true) }
+            val dayList = c.dayItems
+            val planByLower = cardPlan.associateBy { it.task.trim().lowercase() }
+            for (item in dayList) {
+                val matched = planByLower[item.text.trim().lowercase()]
+                if (matched != null) {
+                    matchedPlanIds += matched.id
+                    totalCount++
+                    if (item.done || matched.status == TaskStatus.DONE) doneCount++
+                } else {
+                    totalCount++
+                    if (item.done) doneCount++
+                }
+            }
+            for (p in cardPlan) {
+                if (p.id in matchedPlanIds) continue
+                matchedPlanIds += p.id
+                totalCount++
+                if (p.status == TaskStatus.DONE) doneCount++
+            }
+        }
+        for (p in plannedStudy) {
+            if (p.id in matchedPlanIds) continue
+            totalCount++
+            if (p.status == TaskStatus.DONE) doneCount++
+        }
+        return doneCount to totalCount
+    }
+
+    data class SubjectStats(val total: Int, val done: Int, val left: Int, val activeTask: String?)
+
+    fun unifiedSubjectStats(card: FocusCard, plannedToday: List<ScheduledTaskEntity>): SubjectStats {
+        if (card.type != CardType.STUDY) return SubjectStats(0, 0, 0, null)
+        val dayList = card.dayItems
+        val cardPlan = plannedToday.filter { !it.isHabitAnchor && it.status != TaskStatus.BACKLOG && it.subject.equals(card.title, ignoreCase = true) }
+        val planByLower = cardPlan.associateBy { it.task.trim().lowercase() }
+        val matchedPlanIds = HashSet<Long>()
+        var totalCount = 0
+        var doneCount = 0
+        val openTitles = ArrayList<String>()
+
+        for (p in cardPlan) if (p.status == TaskStatus.ACTIVE) openTitles.add(p.task)
+        for (p in cardPlan) if (p.status == TaskStatus.QUEUED) openTitles.add(p.task)
+
+        for (item in dayList) {
+            val matched = planByLower[item.text.trim().lowercase()]
+            totalCount++
+            if (matched != null) {
+                matchedPlanIds += matched.id
+                if (item.done || matched.status == TaskStatus.DONE) doneCount++
+            } else {
+                if (item.done) doneCount++ else openTitles.add(item.text)
+            }
+        }
+        for (p in cardPlan) {
+            if (p.id in matchedPlanIds) continue
+            totalCount++
+            if (p.status == TaskStatus.DONE) doneCount++
+        }
+        return SubjectStats(
+            total = totalCount,
+            done = doneCount,
+            left = (totalCount - doneCount).coerceAtLeast(0),
+            activeTask = openTitles.firstOrNull(),
+        )
+    }
+
+    /**
+     * Builds a glanceable time-ordered Daily Path timeline for [dateIso] (07:00..22:00 default window),
+     * combining fixed commitments/commute buffers, active blocks/scheduled events, habit anchors,
+     * timed study tasks, and calculated non-overlapping open focus windows >= 25 minutes.
+     * When [nowMin] is provided (for Today), open focus windows start from max(dayStartHour * 60, nowMin).
      */
     fun buildDailyPath(
         dateIso: String,
@@ -269,6 +411,7 @@ object PlannerLogic {
         blocks: List<Block>,
         dayStartHour: Int = 7,
         dayEndHour: Int = 22,
+        nowMin: Int? = null,
     ): List<TimelineSlot> {
         val busy = ArrayList<TimelineSlot>()
         val seenKeys = HashSet<String>()
@@ -297,7 +440,7 @@ object PlannerLogic {
                 taskId = t.id,
                 reward = t.reward,
                 isActive = t.status == TaskStatus.ACTIVE,
-                status = t.status
+                status = t.status,
             )
             seenKeys += "${t.subject.lowercase()}|${t.timeHm}"
         }
@@ -332,7 +475,7 @@ object PlannerLogic {
             )
         }
 
-        // 3. Matching Not-Free Blocks for this day
+        // 3. Matching Not-Free Blocks / Scheduled Events for this day
         val dowBit = dowBit(dateIso)
         for (b in blocks) {
             if (!b.activeOn(dateIso, dowBit)) continue
@@ -342,17 +485,18 @@ object PlannerLogic {
                 endMin = end,
                 kind = TimelineSlotKind.BLOCK_WINDOW,
                 title = b.name,
-                subtitle = if (b.lock) (if (b.strict) "Strict lock" else "Locked focus window") else "Calm delay window",
+                subtitle = if (b.lock) (if (b.strict) "Strict lock" else "Locked focus window") else "Scheduled event",
+                locked = b.lock,
             )
         }
 
         val sorted = busy.sortedWith(compareBy<TimelineSlot> { it.startMin }.thenBy { it.endMin })
         val timeline = ArrayList<TimelineSlot>()
-        var cursor = dayStartHour * 60
         val limit = dayEndHour * 60
+        var cursor = maxOf(dayStartHour * 60, nowMin ?: 0).coerceAtMost(limit)
 
         for (slot in sorted) {
-            if (slot.kind != TimelineSlotKind.BLOCK_WINDOW && slot.startMin - cursor >= 25) {
+            if (slot.startMin > cursor && slot.startMin - cursor >= 25) {
                 timeline += TimelineSlot(
                     startMin = cursor,
                     endMin = slot.startMin,
@@ -362,7 +506,7 @@ object PlannerLogic {
                 )
             }
             timeline += slot
-            if (slot.kind != TimelineSlotKind.BLOCK_WINDOW && slot.endMin > cursor) {
+            if (slot.endMin > cursor) {
                 cursor = slot.endMin
             }
         }

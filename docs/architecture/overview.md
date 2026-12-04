@@ -1,14 +1,16 @@
 # Architecture overview
 
-Focus is a single-module Android app (`:app`, package `com.barq.focus`) written in Kotlin with Jetpack Compose. It has no backend and no network access.
+Focus is a local-first Android app (`:app`, package `com.barq.focus`) written in Kotlin with Jetpack Compose. It has no backend and no network permission in `:app`. An optional separate sibling module (`:ai`, package `com.barq.focus.ai`) hosts Focus Study Mate for users who bring their own AI API key.
 
 ## Layers
 
 ```
-ui/        Compose screens. Read and write through Store / Db / NotesDb.
-service/   Long-lived pieces: the watcher, the overlay, the accessibility service,
-           reminders, alerts, widgets, the music service.
-data/      Persistence, rules and formats: Store, Db, NotesDb, Usage, Foc, I18n, Game, Events, Music, Apps.
+ui/        Compose screens + ui/theme (ThemeConfig presets, Neon glow modifiers).
+           Read and write through Store / Db / NotesDb / PlannerEngine.
+service/   Long-lived pieces: WatchService, MidnightRolloverWorker (WorkManager),
+           Overlay, Pill, FocusAccessibility, Reminders, Alerts, Widgets, MusicService.
+data/      Persistence, rules and formats: Store, Db, NotesDb, PlannerDb (Room),
+           PlannerLogic, PlannerEngine, Usage, Foc (v2), I18n, Game, Events, Music, Apps.
 ```
 
 `ui/` never talks to Android system services for monitoring; `service/` does. They meet in `data/`.
@@ -18,23 +20,26 @@ data/      Persistence, rules and formats: Store, Db, NotesDb, Usage, Foc, I18n,
 | Component | Type | Role |
 |---|---|---|
 | `MainActivity` | Activity (`singleTask`) | Hosts `FocusApp`; receives `.foc`/`.fcs` files and shared text |
-| `WatchService` | Foreground service (`specialUse`) | Polls foreground app every second, logs usage, shows gate and block overlays |
-| `FocusAccessibility` | Accessibility service | Scans only YouTube, Instagram and TikTok for short-form feeds |
+| `LauncherActivity` | Activity (optional `HOME`) | Hosts the minimalist Study launcher and allowed-apps Home experience |
+| `WatchService` | Foreground service (`specialUse`) | Polls foreground app every second, logs usage, shows gate, block and Pill overlays |
+| `MidnightRolloverWorker` | `WorkManager` periodic job | Auto-populates Today from recurring rules and moves stale unfinished tasks to Backlog |
+| `FocusAccessibility` | Accessibility service | Scans YouTube, Instagram and TikTok for short-form feeds and enforces launcher lock |
 | `MediaListener` | Notification listener | Exists only so Android lets Focus read active media sessions |
 | `MusicService` | Media session service | Background playback for the built-in music player |
-| `TimerReceiver`, `ReminderReceiver` | Broadcast receivers | Timer alarms, event and nudge reminders |
-| `TreatWidget`, `StreakWidget`, `ShortsWidget`, `TodayWidget` | App widgets | Home-screen treat bank, streaks, Shorts count and today's subjects. See [Widgets](../guides/widgets.md) |
-| `BootReceiver` | Broadcast receiver | Restarts the watcher after reboot |
+| `TimerReceiver`, `ReminderReceiver` | Broadcast receivers | Timer alarms, Habit Anchor TTS/audio alerts, event and nudge reminders |
+| `TreatWidget`, `StreakWidget`, `ShortsWidget`, `TodayWidget`, `TimerWidget`, `PiggyWidget` | App widgets | Home-screen counters, running countdown and today's subjects. See [Widgets](../guides/widgets.md) |
+| `BootReceiver` | Broadcast receiver | Restarts the watcher and schedules WorkManager rollover after reboot |
 
 ## Navigation
 
-`FocusApp` is a small state machine over a `screen` string: `home`, `subject`, `timer`, `notes`, `note`, `player`, `pdfs`, `pdf`, `import`, `music`, `games`, `trophies`, `log` (the Usage screen), `schedule`, `events`, `setup`. Back always returns to a sensible parent (`note` to `notes`, `pdf` to `pdfs`, everything else to `home`). The active timer survives process death: `FocusApp` reopens the card whose id is stored as `activeCardId`.
+`FocusApp` is a state machine with a back stack over `screen`: `home`, `subject`, `timer`, `calendar`, `notes`, `note`, `player`, `pdfs`, `pdf`, `import`, `music`, `games`, `trophies`, `log` (the Usage screen), `schedule`, `events`, `projects`, `piggy`, `theme`, `setup`, and `about`. Back returns to the previous screen in the stack. The active timer survives process death: `FocusApp` reopens the card whose id is stored as `activeCardId`.
 
 ## Storage
 
 | What | Where |
 |---|---|
-| Settings, cards, tasks, blocks, gated apps, treat bank, daily counters, language packs | `Store` (SharedPreferences) |
+| Settings, cards, tasks, blocks, gated apps, treat bank, daily counters, theme JSON, language packs | `Store` (SharedPreferences) |
+| Hybrid calendar templates, future `scheduled_tasks`, backlog items, and `daily_logs` | `FocusPlannerDatabase` (Room SQLite file `focus_planner.db`) |
 | Usage log (`app`, `music`, `shorts` rows with start, end, reason, swipe count) | `Db`, SQLite file `focus.db`, table `usage` |
 | Whole-phone screen time for the Usage screen | Not stored: rebuilt on demand from system usage events (`SysUsage`) |
 | Notes | `NotesDb`, SQLite file `notes.db` |

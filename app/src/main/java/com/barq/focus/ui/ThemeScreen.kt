@@ -181,7 +181,7 @@ private fun PresetRow(p: ThemeConfig, selected: Boolean, previewing: Boolean, on
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(p.name, fontWeight = FontWeight.SemiBold)
+                Text(tr(p.name), fontWeight = FontWeight.SemiBold)
                 Text(
                     tr(when { selected -> "In use"; previewing -> "Previewing"; else -> "Tap to preview" }),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             com.barq.focus.ui.theme.AppTheme.loadSaved(it.themeJson)
         }
         com.barq.focus.ui.theme.AppFont.load(this)
+        com.barq.focus.service.SoundCueManager.preload(this)
         handleIntent(intent)
         setContent {
             FocusTheme {

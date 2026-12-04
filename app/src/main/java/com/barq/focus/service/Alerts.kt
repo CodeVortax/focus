@@ -143,6 +143,7 @@ object Alerter {
             store.lastNag = now
             val n = ((now - end) / 60_000L).toInt().coerceAtLeast(1)
             post(c, trf("%s: %d min over", card.title, n), tr("Add time or stop the timer."))
+            SoundCueManager.play(c, SoundCue.OVERTIME_NUDGE)
             Alerts.run(c, card.sound, store.nagRingSec, if (store.speak) nagText(n) else null, speakFirst = false)
         } else return
         TimerAlarm.reschedule(c, store)

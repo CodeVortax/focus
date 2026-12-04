@@ -78,14 +78,13 @@ class NotesDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicati
         l.forEach { a.put(JSONObject().put("t", it.text).put("d", it.done)) }
         return a
     }
-    private fun itemsFromJson(a: JSONArray): List<Item> =
-        (0 until a.length()).map { a.getJSONObject(it).let { o -> Item(o.getString("t"), o.getBoolean("d")) } }
+    private fun itemsFromJson(a: JSONArray): List<Item> = NotesParser.itemsFromJson(a)
     private fun labelsToJson(l: List<String>): JSONArray {
         val a = JSONArray()
         l.forEach { a.put(it) }
         return a
     }
-    private fun labelsFromJson(a: JSONArray): List<String> = (0 until a.length()).map { a.getString(it) }
+    private fun labelsFromJson(a: JSONArray): List<String> = NotesParser.labelsFromJson(a)
 
     private fun values(n: Note) = ContentValues().apply {
         put("type", n.type); put("title", n.title); put("body", n.body)
@@ -158,22 +157,12 @@ class NotesDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicati
     }
 
     fun importJson(s: String): Int {
-        val a = JSONObject(s).getJSONArray("notes")
+        val root = JSONObject(s)
+        val a = root.optJSONArray("notes") ?: return 0
         var count = 0
         for (i in 0 until a.length()) {
-            val o = a.getJSONObject(i)
-            save(
-                Note(
-                    type = o.optInt("type", 0), title = o.optString("title", ""), body = o.optString("body", ""),
-                    items = itemsFromJson(o.optJSONArray("items") ?: JSONArray()),
-                    color = o.optInt("color", 0), paper = o.optInt("paper", 0), pinned = o.optBoolean("pinned", false),
-                    archived = o.optBoolean("archived", false), trashedAt = o.optLong("trashed", 0L),
-                    labels = labelsFromJson(o.optJSONArray("labels") ?: JSONArray()),
-                    spans = Rich.fromJson(o.optJSONArray("spans")),
-                    created = o.optLong("created", System.currentTimeMillis()),
-                    modified = o.optLong("modified", System.currentTimeMillis()),
-                )
-            )
+            val o = a.optJSONObject(i) ?: continue
+            save(NotesParser.noteFromJson(o))
             count++
         }
         return count
@@ -182,5 +171,73 @@ class NotesDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicati
     companion object {
         @Volatile private var inst: NotesDb? = null
         fun get(ctx: Context): NotesDb = inst ?: synchronized(this) { inst ?: NotesDb(ctx).also { inst = it } }
+    }
+}
+
+/** Pure-Kotlin note JSON parser accepting both Focus native backup schema and simplified AI/checklist JSON. */
+object NotesParser {
+    fun itemsFromJson(a: JSONArray?): List<Item> {
+        if (a == null) return emptyList()
+        val out = ArrayList<Item>(a.length())
+        for (i in 0 until a.length()) {
+            val obj = a.optJSONObject(i)
+            if (obj != null) {
+                val text = obj.optString("t").ifEmpty { obj.optString("text", "") }
+                val done = if (obj.has("d")) obj.optBoolean("d", false) else obj.optBoolean("done", false)
+                out += Item(text, done)
+            } else {
+                val s = a.optString(i, "")
+                if (s.isNotEmpty()) out += Item(s, false)
+            }
+        }
+        return out
+    }
+
+    fun labelsFromJson(a: JSONArray?): List<String> {
+        if (a == null) return emptyList()
+        return (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() }
+    }
+
+    fun parseColor(o: JSONObject): Int {
+        val raw = o.opt("color") ?: return 0
+        if (raw is Number) return raw.toInt()
+        if (raw is String) {
+            val hex = raw.trim().removePrefix("#")
+            return try {
+                when (hex.length) {
+                    6 -> (0xFF000000L or hex.toLong(16)).toInt()
+                    8 -> hex.toLong(16).toInt()
+                    else -> 0
+                }
+            } catch (_: Exception) { 0 }
+        }
+        return 0
+    }
+
+    fun noteFromJson(o: JSONObject, nowMs: Long = System.currentTimeMillis()): Note {
+        val cl = o.optJSONArray("checklist")
+        val nativeItems = o.optJSONArray("items")
+        val items = itemsFromJson(nativeItems ?: cl)
+        val type = when {
+            o.has("type") -> o.optInt("type", 0)
+            cl != null || (nativeItems != null && nativeItems.length() > 0) -> 1
+            else -> 0
+        }
+        val body = if (o.has("body")) o.optString("body", "") else o.optString("text", "")
+        return Note(
+            type = type,
+            title = o.optString("title", ""),
+            body = body,
+            items = items,
+            color = parseColor(o),
+            paper = o.optInt("paper", 0),
+            pinned = o.optBoolean("pinned", false),
+            archived = o.optBoolean("archived", false),
+            trashedAt = o.optLong("trashed", 0L),
+            labels = labelsFromJson(o.optJSONArray("labels")),
+            spans = try { Rich.fromJson(o.optJSONArray("spans")) } catch (_: Exception) { emptyList() },
+            created = o.optLong("created", nowMs),
+            modified = o.optLong("modified", nowMs),
+        )
     }
 }

@@ -122,6 +122,7 @@ class WatchService : Service() {
         db = Db.get(this)
         overlay = Overlay.get(this)
         pill = Pill(this)
+        SoundCueManager.preload(this)
         cycUsed = store.cycleUsed
         if (com.barq.focus.BuildConfig.DEBUG) sessions.log = { Log.d("FocusGate", it) }
         db.fixOpen(store.beat)
@@ -482,6 +483,7 @@ class WatchService : Service() {
                 if (!cycWarned && allow - cycUsed <= 60_000L) {
                     cycWarned = true
                     val msg = tr("1 min until your break")
+                    SoundCueManager.play(this, SoundCue.GATE_WARNING)
                     if (store.pillOn) pill.notice(msg, 0xFFFBBC04.toInt(), 5000L)
                     else try { android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_SHORT).show() } catch (_: Exception) {}
                 }
@@ -500,6 +502,7 @@ class WatchService : Service() {
         if (left in 1L..30_000L && warnedAt[cur] != until) {
             warnedAt[cur] = until
             val msg = (Config.TRACKED[cur] ?: cur) + "  ·  " + tr("30 s left")
+            SoundCueManager.play(this, SoundCue.GATE_WARNING)
             if (store.pillOn) pill.notice(msg, 0xFFFBBC04.toInt(), 5000L)
             else try { android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_SHORT).show() } catch (_: Exception) {}
         }

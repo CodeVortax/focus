@@ -100,6 +100,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.style.TextDirection
 import com.barq.focus.data.CardType
 import com.barq.focus.data.DailyLogEntity
 import com.barq.focus.data.FocusPlannerDatabase
@@ -112,11 +117,14 @@ import com.barq.focus.data.Store
 import com.barq.focus.data.TaskStatus
 import com.barq.focus.data.tr
 import com.barq.focus.data.trf
+import com.barq.focus.service.SoundCue
+import com.barq.focus.service.SoundCueManager
 import com.barq.focus.ui.theme.AppTheme
 import com.barq.focus.ui.theme.neonBoxModifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.format.TextStyle
+import java.util.Calendar
 import java.util.Locale
 
 /**
@@ -127,7 +135,7 @@ import java.util.Locale
  * - One-Tap Reschedule ("Tomorrow" or "Next Free Slot") and quick Treat reward editing
  * - Weekly Recurring Templates builder (MON..SUN)
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CalendarScreen(store: Store, onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -144,6 +152,9 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
     val dateTasks by db.scheduledTasks().observeForDate(selectedDate).collectAsState(initial = emptyList())
     val backlogTasks by db.scheduledTasks().observeBacklog().collectAsState(initial = emptyList())
     val allRules by db.recurringRules().observeAll().collectAsState(initial = emptyList())
+    val projectedTasks = remember(selectedDate, dateTasks, allRules) {
+        PlannerLogic.projectTasksForDate(selectedDate, dateTasks, allRules)
+    }
     val logsList by db.dailyLogs().observeFrom(todayIso).collectAsState(initial = emptyList())
     val logsMap = remember(logsList) { logsList.associateBy { it.date } }
 
@@ -330,28 +341,39 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
                 0 -> DailyPathTab(
                     selectedDate = selectedDate,
                     todayIso = todayIso,
-                    tasks = dateTasks,
+                    tasks = projectedTasks,
                     rules = allRules,
                     blocks = blocks,
                     onComplete = { t ->
                         scope.launch {
-                            PlannerEngine.completeTask(ctx, t.id)
-                            toast(if (t.reward > 0) trf("+%d min reward earned!", t.reward) else tr("Done!"))
+                            val real = PlannerEngine.materializeTaskIfProjected(ctx, t)
+                            PlannerEngine.completeTask(ctx, real.id)
+                            SoundCueManager.play(ctx, SoundCue.TASK_COMPLETE)
+                            toast(if (real.reward > 0) trf("+%d min reward earned!", real.reward) else tr("Done!"))
                         }
                     },
                     onReschedule = { t, toFree ->
                         scope.launch {
-                            val nextDate = PlannerEngine.rescheduleTask(ctx, t.id, toFree)
+                            val real = PlannerEngine.materializeTaskIfProjected(ctx, t)
+                            val nextDate = PlannerEngine.rescheduleTask(ctx, real.id, toFree)
                             toast(trf("Moved to %s", nextDate))
                         }
                     },
-                    onEditReward = { editRewardFor = it },
+                    onEditReward = { t ->
+                        if (t.id > 0L) editRewardFor = t
+                        else scope.launch {
+                            editRewardFor = PlannerEngine.materializeTaskIfProjected(ctx, t)
+                        }
+                    },
                     onScheduleAtTime = { hm ->
                         prefillTime = hm
                         showAddTask = true
                     },
                     onInspectQueue = { subj -> showQueueForSubject = subj },
-                    onDelete = { t -> scope.launch(Dispatchers.IO) { db.scheduledTasks().delete(t) } }
+                    onDelete = { t ->
+                        if (t.id > 0L) scope.launch { PlannerEngine.deleteTask(ctx, t) }
+                        else toast(tr("Edit weekly rules in Templates"))
+                    }
                 )
                 1 -> BacklogPoolTab(
                     backlog = backlogTasks,
@@ -391,10 +413,10 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
 
     // Dialog: Inspect Subject Queue & swap active task
     showQueueForSubject?.let { subj ->
-        val subjTasks = dateTasks.filter { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.subject.equals(subj, true) }
+        val subjTasks = projectedTasks.filter { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.subject.equals(subj, true) }
         AlertDialog(
             onDismissRequest = { showQueueForSubject = null },
-            title = { Text(trf("%s Queue", subj)) },
+            title = { Text(trf("%s Queue", subj), style = LocalTextStyle.current.copy(textDirection = TextDirection.Content)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -411,7 +433,8 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
                                 .background(if (active) neonPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable(enabled = !active) {
                                     scope.launch {
-                                        PlannerEngine.makeActiveOnPlate(ctx, t.id)
+                                        val real = PlannerEngine.materializeTaskIfProjected(ctx, t)
+                                        PlannerEngine.makeActiveOnPlate(ctx, real.id)
                                         showQueueForSubject = null
                                     }
                                 }
@@ -419,7 +442,7 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(t.task, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                                Text(t.task, style = LocalTextStyle.current.copy(textDirection = TextDirection.Content), fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
                                 Text(
                                     (if (active) tr("ACTIVE ON PLATE") else tr("Queued")) + " · ${t.minutes}m · +${t.reward}m",
                                     style = MaterialTheme.typography.labelSmall,
@@ -489,8 +512,8 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
                             }
                         }
                     }
-                    OutlinedTextField(subject, { subject = it }, label = { Text(tr("Subject")) }, singleLine = true)
-                    OutlinedTextField(task, { task = it }, label = { Text(tr(if (isHabit) "Habit / medication" else "Task")) }, singleLine = true)
+                    OutlinedTextField(subject, { subject = it }, label = { Text(tr("Subject")) }, singleLine = true, textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
+                    OutlinedTextField(task, { task = it }, label = { Text(tr(if (isHabit) "Habit / medication" else "Task")) }, singleLine = true, textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             minutes, { minutes = it.filter(Char::isDigit).take(3) },
@@ -569,14 +592,14 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
                             FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(tr(lbl)) })
                         }
                     }
-                    OutlinedTextField(subject, { subject = it }, label = { Text(tr("Subject / Label")) }, singleLine = true)
-                    OutlinedTextField(task, { task = it }, label = { Text(tr("Task or session name")) }, singleLine = true)
+                    OutlinedTextField(subject, { subject = it }, label = { Text(tr("Subject / Label")) }, singleLine = true, textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
+                    OutlinedTextField(task, { task = it }, label = { Text(tr("Task or session name")) }, singleLine = true, textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         dayLabels.forEachIndexed { idx, d ->
                             FilterChip(
                                 selected = daysMask and (1 shl idx) != 0,
                                 onClick = { daysMask = daysMask xor (1 shl idx) },
-                                label = { Text(d) }
+                                label = { Text(tr(d)) }
                             )
                         }
                     }
@@ -636,6 +659,7 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DailyPathTab(
     selectedDate: String,
@@ -650,8 +674,15 @@ private fun DailyPathTab(
     onInspectQueue: (String) -> Unit,
     onDelete: (ScheduledTaskEntity) -> Unit,
 ) {
-    val timeline = remember(selectedDate, tasks, rules, blocks) {
-        PlannerLogic.buildDailyPath(selectedDate, tasks, rules, blocks)
+    val nowMin = if (selectedDate == todayIso) {
+        Calendar.getInstance().let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
+    } else null
+    val timeline = remember(selectedDate, tasks, rules, blocks, nowMin) {
+        PlannerLogic.buildDailyPath(selectedDate, tasks, rules, blocks, nowMin = nowMin)
+    }
+    val nowInsertIdx = remember(timeline, nowMin) {
+        if (nowMin == null) -1
+        else timeline.indexOfFirst { it.startMin >= nowMin }.let { if (it == -1) timeline.size else it }
     }
 
     // One-Task Plate per subject: show ONLY 1 active task per subject on main view; secondary items sit in queue.
@@ -709,42 +740,53 @@ private fun DailyPathTab(
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(subject, style = MaterialTheme.typography.labelLarge, color = neonPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text(
+                                    subject,
+                                    style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
+                                    color = neonPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 if (queueCount > 0) {
                                     AssistChip(
                                         onClick = { onInspectQueue(subject) },
-                                        label = { Text(trf("+%d in queue", queueCount)) }
+                                        label = { Text(trf("+%d in queue", queueCount), maxLines = 1, softWrap = false) }
                                     )
                                 }
                             }
-                            Text(active.task, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Row(
-                                Modifier.horizontalScroll(rememberScrollState()),
+                            Text(
+                                active.task,
+                                style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
+                                fontWeight = FontWeight.Bold
+                            )
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 AssistChip(
                                     onClick = { onComplete(active) },
                                     leadingIcon = { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) },
-                                    label = { Text(tr("Done")) }
+                                    label = { Text(tr("Done"), maxLines = 1, softWrap = false) }
                                 )
                                 AssistChip(
                                     onClick = { onEditReward(active) },
                                     leadingIcon = { Icon(Icons.Rounded.Bolt, null, Modifier.size(16.dp)) },
-                                    label = { Text("${active.minutes}m · +${active.reward}m") }
+                                    label = { Text("${active.minutes}m · +${active.reward}m", maxLines = 1, softWrap = false) }
                                 )
                                 AssistChip(
                                     onClick = { onReschedule(active, false) },
                                     leadingIcon = { Icon(Icons.Rounded.FastForward, null, Modifier.size(16.dp)) },
-                                    label = { Text(tr("Tomorrow")) }
+                                    label = { Text(tr("Tomorrow"), maxLines = 1, softWrap = false) }
                                 )
                                 AssistChip(
                                     onClick = { onReschedule(active, true) },
                                     leadingIcon = { Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(16.dp)) },
-                                    label = { Text(tr("Next free")) }
+                                    label = { Text(tr("Next free"), maxLines = 1, softWrap = false) }
                                 )
-                                IconButton(onClick = { onDelete(active) }, Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Delete, tr("Delete"), Modifier.size(18.dp))
+                                if (active.id > 0L) {
+                                    IconButton(onClick = { onDelete(active) }, Modifier.size(36.dp)) {
+                                        Icon(Icons.Default.Delete, tr("Delete"), Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
@@ -758,100 +800,138 @@ private fun DailyPathTab(
             Text(tr("Daily Path Timeline"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
 
-        items(timeline) { slot ->
-            val slotColor = when (slot.kind) {
-                PlannerLogic.TimelineSlotKind.FIXED_COMMITMENT -> neonSecondary
-                PlannerLogic.TimelineSlotKind.BLOCK_WINDOW -> MaterialTheme.colorScheme.error
-                PlannerLogic.TimelineSlotKind.HABIT_ANCHOR -> neonAccent
-                PlannerLogic.TimelineSlotKind.OPEN_FOCUS_WINDOW -> Color(0xFF4ADE80)
-                PlannerLogic.TimelineSlotKind.BUFFER -> MaterialTheme.colorScheme.onSurfaceVariant
-                PlannerLogic.TimelineSlotKind.STUDY_TASK -> neonPrimary
+        timeline.forEachIndexed { idx, slot ->
+            if (idx == nowInsertIdx && nowMin != null) {
+                item(key = "now_marker_$nowMin") {
+                    NowTimelineMarker(nowMin = nowMin, color = neonPrimary)
+                }
             }
-            val slotIcon = when (slot.kind) {
-                PlannerLogic.TimelineSlotKind.FIXED_COMMITMENT -> Icons.Rounded.EventRepeat
-                PlannerLogic.TimelineSlotKind.BLOCK_WINDOW -> Icons.Rounded.LockClock
-                PlannerLogic.TimelineSlotKind.HABIT_ANCHOR -> Icons.Rounded.NotificationsActive
-                PlannerLogic.TimelineSlotKind.OPEN_FOCUS_WINDOW -> Icons.Rounded.Spa
-                PlannerLogic.TimelineSlotKind.BUFFER -> Icons.Rounded.FastForward
-                PlannerLogic.TimelineSlotKind.STUDY_TASK -> Icons.Rounded.Bolt
-            }
-
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Column(Modifier.width(56.dp), horizontalAlignment = Alignment.End) {
-                    Text(
-                        PlannerLogic.formatHm(slot.startMin),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = slotColor
-                    )
-                    Text(
-                        PlannerLogic.formatHm(slot.endMin),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            item(key = "slot_${idx}_${slot.kind}_${slot.startMin}_${slot.title}") {
+                val slotColor = when (slot.kind) {
+                    PlannerLogic.TimelineSlotKind.FIXED_COMMITMENT -> neonSecondary
+                    PlannerLogic.TimelineSlotKind.BLOCK_WINDOW -> if (slot.locked) MaterialTheme.colorScheme.error else Color(0xFF4285F4)
+                    PlannerLogic.TimelineSlotKind.HABIT_ANCHOR -> neonAccent
+                    PlannerLogic.TimelineSlotKind.OPEN_FOCUS_WINDOW -> Color(0xFF4ADE80)
+                    PlannerLogic.TimelineSlotKind.BUFFER -> MaterialTheme.colorScheme.onSurfaceVariant
+                    PlannerLogic.TimelineSlotKind.STUDY_TASK -> neonPrimary
+                }
+                val slotIcon = when (slot.kind) {
+                    PlannerLogic.TimelineSlotKind.FIXED_COMMITMENT -> Icons.Rounded.EventRepeat
+                    PlannerLogic.TimelineSlotKind.BLOCK_WINDOW -> if (slot.locked) Icons.Rounded.LockClock else Icons.Rounded.Schedule
+                    PlannerLogic.TimelineSlotKind.HABIT_ANCHOR -> Icons.Rounded.NotificationsActive
+                    PlannerLogic.TimelineSlotKind.OPEN_FOCUS_WINDOW -> Icons.Rounded.Spa
+                    PlannerLogic.TimelineSlotKind.BUFFER -> Icons.Rounded.FastForward
+                    PlannerLogic.TimelineSlotKind.STUDY_TASK -> Icons.Rounded.Bolt
                 }
 
-                Box(
-                    Modifier
-                        .padding(top = 6.dp)
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(slotColor)
-                )
-
-                val isOpen = slot.kind == PlannerLogic.TimelineSlotKind.OPEN_FOCUS_WINDOW
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .then(
-                            neonBoxModifier(
-                                color = slotColor,
-                                cornerDp = 14.dp,
-                                glow = slot.isActive || slot.kind == PlannerLogic.TimelineSlotKind.HABIT_ANCHOR,
-                                pulsing = slot.isActive
-                            )
-                        )
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(slotColor.copy(alpha = if (isOpen) 0.08f else 0.14f))
-                        .let { m ->
-                            if (isOpen) m.clickable { onScheduleAtTime(PlannerLogic.formatHm(slot.startMin)) }
-                            else m
-                        }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(slotIcon, null, tint = slotColor, modifier = Modifier.size(18.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                tr(slot.title),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (slot.subtitle.isNotBlank()) {
-                                Text(
-                                    slot.subtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(Modifier.width(56.dp), horizontalAlignment = Alignment.End) {
+                        Text(
+                            PlannerLogic.formatHm(slot.startMin),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = slotColor
+                        )
+                        Text(
+                            PlannerLogic.formatHm(slot.endMin),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Box(
+                        Modifier
+                            .padding(top = 6.dp)
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(slotColor)
+                    )
+
+                    val isOpen = slot.kind == PlannerLogic.TimelineSlotKind.OPEN_FOCUS_WINDOW
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .then(
+                                neonBoxModifier(
+                                    color = slotColor,
+                                    cornerDp = 14.dp,
+                                    glow = slot.isActive || slot.kind == PlannerLogic.TimelineSlotKind.HABIT_ANCHOR,
+                                    pulsing = slot.isActive
                                 )
+                            )
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(slotColor.copy(alpha = if (isOpen) 0.08f else 0.14f))
+                            .let { m ->
+                                if (isOpen) m.clickable { onScheduleAtTime(PlannerLogic.formatHm(slot.startMin)) }
+                                else m
                             }
-                        }
-                        if (isOpen) {
-                            Text(tr("+ Plan"), style = MaterialTheme.typography.labelMedium, color = slotColor, fontWeight = FontWeight.Bold)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(slotIcon, null, tint = slotColor, modifier = Modifier.size(18.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    tr(slot.title),
+                                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (slot.subtitle.isNotBlank()) {
+                                    val subText = when (slot.kind) {
+                                        PlannerLogic.TimelineSlotKind.OPEN_FOCUS_WINDOW -> trf("%dm available", slot.endMin - slot.startMin)
+                                        PlannerLogic.TimelineSlotKind.BLOCK_WINDOW -> tr(slot.subtitle)
+                                        else -> slot.subtitle
+                                    }
+                                    Text(
+                                        subText,
+                                        style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (isOpen) {
+                                Text(tr("+ Plan"), style = MaterialTheme.typography.labelMedium, color = slotColor, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
+            }
+        }
+        if (nowInsertIdx == timeline.size && nowMin != null) {
+            item(key = "now_marker_end_$nowMin") {
+                NowTimelineMarker(nowMin = nowMin, color = neonPrimary)
             }
         }
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
 
+@Composable
+private fun NowTimelineMarker(nowMin: Int, color: Color) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            PlannerLogic.formatHm(nowMin),
+            Modifier.width(56.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = color
+        )
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        HorizontalDivider(Modifier.weight(1f), thickness = 1.5.dp, color = color.copy(alpha = 0.7f))
+        Text(tr("Now"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = color, maxLines = 1, softWrap = false)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BacklogPoolTab(
     backlog: List<ScheduledTaskEntity>,
@@ -889,20 +969,20 @@ private fun BacklogPoolTab(
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(t.subject, style = MaterialTheme.typography.labelLarge, color = neonSecondary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(t.subject, style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content), color = neonSecondary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             Text(
                                 trf("From %s · rolled %dx", t.date, t.rolloverCount),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(t.task, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AssistChip(onClick = { onMoveOneToPlate(t) }, label = { Text(tr("Put on Today's plate")) })
-                            AssistChip(onClick = { onReschedule(t, false) }, label = { Text(tr("Tomorrow")) })
-                            AssistChip(onClick = { onReschedule(t, true) }, label = { Text(tr("Next free")) })
-                            AssistChip(onClick = { onEditReward(t) }, label = { Text("+${t.reward}m") })
-                            IconButton(onClick = { onDelete(t) }, Modifier.size(32.dp)) {
+                        Text(t.task, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.SemiBold)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AssistChip(onClick = { onMoveOneToPlate(t) }, label = { Text(tr("Put on Today's plate"), maxLines = 1, softWrap = false) })
+                            AssistChip(onClick = { onReschedule(t, false) }, label = { Text(tr("Tomorrow"), maxLines = 1, softWrap = false) })
+                            AssistChip(onClick = { onReschedule(t, true) }, label = { Text(tr("Next free"), maxLines = 1, softWrap = false) })
+                            AssistChip(onClick = { onEditReward(t) }, label = { Text("+${t.reward}m", maxLines = 1, softWrap = false) })
+                            IconButton(onClick = { onDelete(t) }, Modifier.size(36.dp)) {
                                 Icon(Icons.Default.Delete, tr("Delete"), Modifier.size(18.dp))
                             }
                         }
@@ -955,13 +1035,18 @@ private fun RecurringTemplatesTab(
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("${r.subject} · ${r.kind}", style = MaterialTheme.typography.labelMedium, color = neonPrimary, fontWeight = FontWeight.Bold)
-                            Text(r.task, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            val kindLabel = when (r.kind) {
+                                RuleKind.FIXED -> tr("Fixed / Class")
+                                RuleKind.HABIT -> tr("Habit Anchor")
+                                else -> tr("Study")
+                            }
+                            Text("${r.subject} · $kindLabel", style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Content), color = neonPrimary, fontWeight = FontWeight.Bold)
+                            Text(r.task, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.SemiBold)
                             Text(
                                 buildString {
                                     append(daysText)
                                     if (r.timeHm.isNotBlank()) append(" · ${r.timeHm}")
-                                    if (r.bufferMin > 0) append(" (${r.bufferMin}m prep)")
+                                    if (r.bufferMin > 0) append(" (${trf("%dm prep", r.bufferMin)})")
                                     append(" · ${r.minutes}m · +${r.reward}m")
                                 },
                                 style = MaterialTheme.typography.bodySmall,

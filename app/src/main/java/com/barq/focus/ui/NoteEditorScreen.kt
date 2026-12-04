@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barq.focus.data.Attach
@@ -287,7 +288,7 @@ fun NoteEditorScreen(store: Store, noteId: Long, newType: Int, onOpenNote: (Long
             ) {
                 labels.forEach {
                     Text(
-                        it, style = MaterialTheme.typography.labelLarge,
+                        it, style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
                         modifier = Modifier.clip(RoundedCornerShape(50)).clickable { showLabels = true }
                             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                             .padding(horizontal = 10.dp, vertical = 3.dp)
@@ -418,7 +419,7 @@ fun NoteEditorScreen(store: Store, noteId: Long, newType: Int, onOpenNote: (Long
                     shown.forEach { l ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             RoundCheck(l in labels, accent) { v -> labels = if (v) labels + l else labels - l }
-                            Text(l, Modifier.weight(1f))
+                            Text(l, Modifier.weight(1f), style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -455,7 +456,7 @@ fun NoteEditorScreen(store: Store, noteId: Long, newType: Int, onOpenNote: (Long
                             store.updateCard(c.copy(items = c.items + lines.map { Item(it, false) }))
                             showSend = false
                             toast(trf("Sent %d tasks to %s", lines.size, c.title))
-                        }) { Text(c.title) }
+                        }) { Text(c.title, style = LocalTextStyle.current.copy(textDirection = TextDirection.Content)) }
                     }
                 }
             },

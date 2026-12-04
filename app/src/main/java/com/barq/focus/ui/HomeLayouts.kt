@@ -97,18 +97,11 @@ private class Stat(val col: Color, val study: Boolean, val total: Int, val done:
 private fun lenText(m: Long) = if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
 
 private fun nextTaskText(c: FocusCard, plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity> = emptyList()): String? =
-    plannedOpen.firstOrNull { it.status == com.barq.focus.data.TaskStatus.ACTIVE }?.task
-        ?: plannedOpen.firstOrNull()?.task
-        ?: c.dayItems.firstOrNull { !it.done }?.text
+    com.barq.focus.data.PlannerLogic.unifiedSubjectStats(c, plannedOpen).activeTask
 
 private fun stat(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity> = emptyList()): Stat {
-    val legacyTotal = c.dayItems.size
-    val legacyDone = c.dayItems.count { it.done }
-    return if (legacyTotal == 0 && plannedOpen.isNotEmpty()) {
-        Stat(Color(c.color), c.type == CardType.STUDY, plannedOpen.size, 0, plannedOpen.size, if (spentMin > 0) lenText(spentMin) else "")
-    } else {
-        Stat(Color(c.color), c.type == CardType.STUDY, legacyTotal, legacyDone, legacyTotal - legacyDone, if (spentMin > 0) lenText(spentMin) else "")
-    }
+    val st = com.barq.focus.data.PlannerLogic.unifiedSubjectStats(c, plannedOpen)
+    return Stat(Color(c.color), c.type == CardType.STUDY, st.total, st.done, st.left, if (spentMin > 0) lenText(spentMin) else "")
 }
 
 private fun statusText(c: FocusCard, s: Stat): String = when {
@@ -179,7 +172,7 @@ private fun ListCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.fo
             )
             Text(
                 activeTask ?: statusText(c, s),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
                 color = if (activeTask != null) s.col else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -210,7 +203,7 @@ private fun BigCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.foc
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (activeTask != null) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(activeTask, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = s.col, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(activeTask, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.Bold, color = s.col, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (s.left > 1) Text(trf("+%d queued behind it", s.left - 1), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else Text(statusText(c, s), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = s.col)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -242,7 +235,7 @@ private fun CarouselCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.bar
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (activeTask != null) {
                 Text(tr("ACTIVE TASK"), style = MaterialTheme.typography.labelSmall, color = s.col, fontWeight = FontWeight.Bold)
-                Text(activeTask, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(activeTask, style = MaterialTheme.typography.headlineSmall.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (s.left > 1) Text(trf("+%d waiting in queue", s.left - 1), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else Text(statusText(c, s), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = s.col)
         }
@@ -260,8 +253,8 @@ private fun CarouselCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.bar
 }
 
 @Composable
-private fun RingCard(c: FocusCard, spentMin: Long, onClick: () -> Unit, onLong: () -> Unit) {
-    val s = stat(c, spentMin)
+private fun RingCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.focus.data.ScheduledTaskEntity>, onClick: () -> Unit, onLong: () -> Unit) {
+    val s = stat(c, spentMin, plannedOpen)
     val frac = when {
         s.study && s.total > 0 -> s.done / s.total.toFloat()
         s.study -> 0f
@@ -306,7 +299,7 @@ private fun MosaicCard(c: FocusCard, spentMin: Long, plannedOpen: List<com.barq.
             maxLines = 2, overflow = TextOverflow.Ellipsis
         )
         if (activeTask != null) Column {
-            Text(activeTask, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = s.col, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(activeTask, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.Bold, color = s.col, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (s.left > 1) Text(trf("+%d queued", s.left - 1), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else Text(statusText(c, s), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = s.col)
     }
@@ -341,8 +334,16 @@ internal fun HomeCards(
             item { AddBox(110, 360, 32, onAdd) }
         }
         "agenda" -> {
-            val todo = cards.filter { c -> c.type == CardType.STUDY && (c.dayItems.any { i -> !i.done } || plannedFor(c).isNotEmpty()) }
-            val cleared = cards.filter { c -> c.type == CardType.STUDY && c.dayItems.isNotEmpty() && c.dayItems.all { i -> i.done } && plannedFor(c).isEmpty() }
+            val todo = cards.filter { c ->
+                c.type == CardType.STUDY && com.barq.focus.data.PlannerLogic.unifiedSubjectStats(c, plannedFor(c)).left > 0
+            }
+            val cleared = cards.filter { c ->
+                if (c.type != CardType.STUDY) false
+                else {
+                    val st = com.barq.focus.data.PlannerLogic.unifiedSubjectStats(c, plannedFor(c))
+                    st.total > 0 && st.left == 0
+                }
+            }
             val rest = cards.filter { c -> c !in todo && c !in cleared }
             LazyColumn(modifier, contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (todo.isNotEmpty()) {
@@ -365,7 +366,7 @@ internal fun HomeCards(
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 14.dp)
         ) {
-            items(cards, key = { it.id }) { c -> RingCard(c, spentMin(c), { onOpen(c) }, { onMenu(c) }) }
+            items(cards, key = { it.id }) { c -> RingCard(c, spentMin(c), plannedFor(c), { onOpen(c) }, { onMenu(c) }) }
             item {
                 Box(Modifier.fillMaxWidth().padding(6.dp), contentAlignment = Alignment.Center) {
                     Box(

@@ -148,4 +148,97 @@ class PlannerLogicTest {
         assertTrue(globalBlock.activeOn(thu, thuBit))
         assertTrue(globalBlock.activeOn(fri, friBit))
     }
+
+    @Test
+    fun projectTasksForDateProjectsStudyRulesOntoFutureDateWithOneTaskPlate() {
+        val futureMon = "2026-12-07" // Monday
+        val monMask = PlannerLogic.parseDaysMask(listOf("MON", "WED"))
+        val tueMask = PlannerLogic.parseDaysMask(listOf("TUE"))
+        val rules = listOf(
+            RecurringRuleEntity(id = 1L, subject = "Math", daysCsv = "MON,WED", daysMask = monMask, task = "Algebra drills", minutes = 45, reward = 10, kind = RuleKind.STUDY),
+            RecurringRuleEntity(id = 2L, subject = "Math", daysCsv = "MON,WED", daysMask = monMask, task = "Geometry proof", minutes = 30, reward = 5, kind = RuleKind.STUDY),
+            RecurringRuleEntity(id = 3L, subject = "Physics", daysCsv = "TUE", daysMask = tueMask, task = "Tuesday only", minutes = 40, reward = 10, kind = RuleKind.STUDY),
+            RecurringRuleEntity(id = 4L, subject = "Gym", daysCsv = "MON,WED", daysMask = monMask, task = "Workout", minutes = 60, reward = 0, kind = RuleKind.FIXED),
+        )
+        val materialized = listOf(
+            ScheduledTaskEntity(id = 50L, date = futureMon, subject = "Physics", task = "Special lab", status = TaskStatus.QUEUED)
+        )
+
+        val projected = PlannerLogic.projectTasksForDate(futureMon, materialized, rules)
+        val mathTasks = projected.filter { it.subject == "Math" }
+        assertEquals(2, mathTasks.size)
+        assertEquals(1, mathTasks.count { it.status == TaskStatus.ACTIVE })
+        assertEquals(1, mathTasks.count { it.status == TaskStatus.QUEUED })
+        assertTrue(mathTasks.all { it.id <= -100_000L })
+
+        // Tuesday rule & FIXED rule should not project as study tasks
+        assertFalse(projected.any { it.task == "Tuesday only" })
+        assertFalse(projected.any { it.subject == "Gym" })
+
+        // Materialized Physics QUEUED task promotes to ACTIVE
+        val phys = projected.first { it.id == 50L }
+        assertEquals(TaskStatus.ACTIVE, phys.status)
+    }
+
+    @Test
+    fun unifiedProgressAndSubjectStatsDoNotDoubleCountSyncedTasks() {
+        val cards = listOf(
+            FocusCard(
+                id = 1L, title = "Math", type = CardType.STUDY, color = 0xFF4285F4.toInt(), minutes = 45,
+                items = listOf(Item("Daily homework", done = true))
+            ),
+            FocusCard(
+                id = 2L, title = "Biology", type = CardType.STUDY, color = 0xFF34A853.toInt(), minutes = 30,
+                items = listOf(Item("Read chapter", done = false))
+            ),
+        )
+        val todayPlanned = listOf(
+            ScheduledTaskEntity(id = 10L, date = "2026-12-03", subject = "Math", task = "Daily homework", status = TaskStatus.DONE),
+            ScheduledTaskEntity(id = 11L, date = "2026-12-03", subject = "Math", task = "Bonus worksheet", status = TaskStatus.ACTIVE),
+            ScheduledTaskEntity(id = 12L, date = "2026-12-03", subject = "Habit", task = "Water", status = TaskStatus.QUEUED, isHabitAnchor = true),
+        )
+
+        val (done, total) = PlannerLogic.unifiedProgress(cards, todayPlanned)
+        assertEquals(1, done)
+        assertEquals(3, total) // Daily homework (done once) + Bonus worksheet + Read chapter; habit excluded
+
+        val mathStats = PlannerLogic.unifiedSubjectStats(cards[0], todayPlanned)
+        assertEquals(2, mathStats.total)
+        assertEquals(1, mathStats.done)
+        assertEquals(1, mathStats.left)
+        assertEquals("Bonus worksheet", mathStats.activeTask)
+    }
+
+    @Test
+    fun buildDailyPathRespectsNowMinAndDifferentiatesScheduledEventsFromLocks() {
+        val thu = "2026-12-03"
+        val blocks = listOf(
+            Block(id = 1L, name = "Chemistry Lecture", startMin = 15 * 60, endMin = 16 * 60, lock = false, strict = false),
+            Block(id = 2L, name = "Deep Study Lock", startMin = 17 * 60, endMin = 19 * 60, lock = true, strict = false),
+        )
+
+        val timeline = PlannerLogic.buildDailyPath(
+            dateIso = thu,
+            tasksForDate = emptyList(),
+            rules = emptyList(),
+            blocks = blocks,
+            dayStartHour = 7,
+            dayEndHour = 22,
+            nowMin = 14 * 60,
+        )
+
+        val openWindows = timeline.filter { it.kind == PlannerLogic.TimelineSlotKind.OPEN_FOCUS_WINDOW }
+        assertTrue(openWindows.all { it.startMin >= 14 * 60 })
+        assertTrue(openWindows.any { it.startMin == 14 * 60 && it.endMin == 15 * 60 })
+        assertTrue(openWindows.any { it.startMin == 16 * 60 && it.endMin == 17 * 60 })
+        assertTrue(openWindows.any { it.startMin == 19 * 60 && it.endMin == 22 * 60 })
+
+        val eventSlot = timeline.first { it.title == "Chemistry Lecture" }
+        assertFalse(eventSlot.locked)
+        assertEquals("Scheduled event", eventSlot.subtitle)
+
+        val lockSlot = timeline.first { it.title == "Deep Study Lock" }
+        assertTrue(lockSlot.locked)
+        assertEquals("Locked focus window", lockSlot.subtitle)
+    }
 }

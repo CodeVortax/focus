@@ -19,8 +19,7 @@
 
 package com.barq.focus.data
 
-// generated: every translatable UI string, and the built-in Arabic table
-val ALL_KEYS: List<String> = listOf(
+private val BASE_KEYS: List<String> = listOf(
     "Imported %d notes",
     "Not a Focus file. It must be JSON with a \"focus\" header (today, config, notes or lang).",
     "Could not read it: %s",
@@ -1238,3 +1237,5 @@ val AR: Map<String, String> = mapOf(
     "Your reflexes" to "ردود فعلك",
     "Average: %d ms" to "المتوسط: %d ملّي ثانية",
 )
+
+val ALL_KEYS: List<String> by lazy { (BASE_KEYS + AR.keys + AR_EXTRA.keys + AR_V30.keys).distinct() }

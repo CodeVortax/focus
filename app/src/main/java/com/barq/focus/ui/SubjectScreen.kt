@@ -94,12 +94,14 @@ import com.barq.focus.data.PlannerEngine
 import com.barq.focus.data.PlannerLogic
 import com.barq.focus.data.ScheduledTaskEntity
 import com.barq.focus.data.TaskStatus
+import com.barq.focus.service.SoundCue
+import com.barq.focus.service.SoundCueManager
 import com.barq.focus.ui.theme.AppTheme
 import com.barq.focus.ui.theme.neonBoxModifier
 import kotlinx.coroutines.delay
 
 /** One subject: today's checklist + an extendable, pausable timer with its own alarm sound. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettings: () -> Unit = {}) {
     val ctx = LocalContext.current
@@ -178,9 +180,17 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
         if (day.isNotEmpty() && day.all { it.done } && running) stopTimer()
     }
 
+    val subjStats = remember(card, subjectPlanned) {
+        PlannerLogic.unifiedSubjectStats(card, subjectPlanned)
+    }
+    val total = subjStats.total
+    val done = subjStats.done
+    val col = Color(card.color)
+
     /** Ticks a task. A weekly task pays once, scaled by how early in the week you finish it. */
     fun setDone(i: Int, v: Boolean) {
         val x = card.items[i]
+        val willClearSubject = v && !x.weekly && (done + 1 >= total)
         var next = x.copy(done = v)
         var award = 0
         if (v && x.weekly && !x.paid) {
@@ -194,7 +204,13 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
         }
         if (v && !x.weekly && !x.text.startsWith("\u21BB ")) reviewOffer = x.text
         commit(card.items.toMutableList().also { l -> l[i] = next }, award)
-        if (v) store.support(com.barq.focus.data.Moment.TASK_DONE)?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show() }
+        if (!x.weekly) {
+            scope.launch { PlannerEngine.syncManualToggledOnToday(ctx, todayIso, card.title, x.text, v) }
+        }
+        if (v) {
+            SoundCueManager.play(ctx, if (willClearSubject) SoundCue.SUBJECT_CLEARED else SoundCue.TASK_COMPLETE)
+            store.support(com.barq.focus.data.Moment.TASK_DONE)?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show() }
+        }
     }
 
     fun setSubs(i: Int, l: List<SubTask>) {
@@ -227,16 +243,11 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
         }
     }
 
-    val dayList = card.dayItems
-    val total = dayList.size
-    val done = dayList.count { it.done }
-    val col = Color(card.color)
-
     val aiCtx = androidx.compose.ui.platform.LocalContext.current
     Scaffold(topBar = {
         TopAppBar(
             windowInsets = TopAppBarDefaults.windowInsets.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-            title = { Text(card.title) },
+            title = { Text(card.title, style = LocalTextStyle.current.copy(textDirection = TextDirection.Content)) },
             navigationIcon = { IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             actions = {
                 Box {
@@ -252,9 +263,9 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                 }
             }
         )
-    }, contentWindowInsets = WindowInsets.safeDrawing.union(WindowInsets.ime)) { pad ->
+    }, contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)) { pad ->
         Column(
-            Modifier.padding(pad).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+            Modifier.padding(pad).navigationBarsPadding().imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
@@ -268,7 +279,12 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                     running, paused, endAt, pausedLeft, card.minutes * 60_000L, nowState, col, compact,
                     onPlayPause = {
                         when {
-                            !running -> { store.startActive(card.id, System.currentTimeMillis() + card.minutes * 60_000L); store.challengeAccepted(); refresh() }
+                            !running -> {
+                                SoundCueManager.play(ctx, SoundCue.SPARK_START)
+                                store.startActive(card.id, System.currentTimeMillis() + card.minutes * 60_000L)
+                                store.challengeAccepted()
+                                refresh()
+                            }
                             paused -> { store.resumeActive(); refresh() }
                             else -> { store.pauseActive(); refresh() }
                         }
@@ -284,6 +300,7 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (!running && done < total) {
                             FilledTonalButton(onClick = {
+                                SoundCueManager.play(ctx, SoundCue.SPARK_START)
                                 store.startActive(card.id, System.currentTimeMillis() + 5 * 60_000L)
                                 store.challengeAccepted()
                                 refresh()
@@ -305,7 +322,7 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                                 if (v != null) { card = card.copy(reward = v); store.updateCard(card) }
                             },
                             Modifier.width(170.dp),
-                            label = { Text(tr("Reward (min, whole subject)")) }, singleLine = true,
+                            label = { Text(tr("Reward (min)"), maxLines = 1) }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                         )
                     }
@@ -386,10 +403,11 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                 Card(colors = CardDefaults.cardColors(containerColor = col.copy(alpha = 0.18f)), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(tr("Your challenge"), style = MaterialTheme.typography.labelLarge, color = col)
-                        Text(card.items[ch].text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(card.items[ch].text, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.Bold)
                         Row {
                             TextButton(onClick = { challenge = pickChallenge(ch) }) { Text(tr("Another one")) }
                             if (!running) TextButton(onClick = {
+                                SoundCueManager.play(ctx, SoundCue.SPARK_START)
                                 store.startActive(card.id, System.currentTimeMillis() + card.minutes * 60_000L); refresh()
                             }) { Text(tr("Start timer")) }
                             TextButton(onClick = { challenge = -1 }) { Text(tr("Dismiss")) }
@@ -409,6 +427,7 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                         if (VoicePlayer.playing == x.voice) VoicePlayer.stop()
                         Voices.delete(ctx, x.voice)
                         commit(card.items.filterIndexed { j, _ -> j != i })
+                        if (!x.weekly) scope.launch { PlannerEngine.syncManualDeletedOnToday(ctx, todayIso, card.title, x.text) }
                     },
                     onSubs = { l -> setSubs(i, l) },
                     onDue = { dueDlg = i },
@@ -424,7 +443,12 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                 }
             }
 
-            val firstOpenDayIdx = card.items.indices.firstOrNull { !card.items[it].weekly && !card.items[it].done }
+            val plannedLowerSet = remember(subjectPlanned) { subjectPlanned.map { it.task.trim().lowercase() }.toSet() }
+            val dayIdx = card.items.indices.filter {
+                val it0 = card.items[it]
+                !it0.weekly && (it0.text.trim().lowercase() !in plannedLowerSet || it0.group.isNotEmpty() || it0.subs.isNotEmpty() || it0.voice.isNotEmpty())
+            }
+            val firstOpenDayIdx = dayIdx.firstOrNull { !card.items[it].done }
             // ADHD One-Task Plate: highlight ONLY 1 active task at a time; queue & backlog remain hidden until tapped.
             if (activePlanned != null) {
                 Card(
@@ -444,26 +468,31 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                             style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
                             fontWeight = FontWeight.Bold
                         )
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Button(onClick = {
+                                val willClear = done + 1 >= total
+                                SoundCueManager.play(ctx, if (willClear) SoundCue.SUBJECT_CLEARED else SoundCue.TASK_COMPLETE)
                                 scope.launch {
                                     PlannerEngine.completeTask(ctx, activePlanned.id)
+                                    card = store.cards().firstOrNull { it.id == card.id } ?: card
                                     if (activePlanned.reward > 0) msg = trf("+%s min added to your treat bank", activePlanned.reward.toString())
                                 }
-                            }) { Text(tr("Done")) }
+                            }) { Text(tr("Done"), maxLines = 1, softWrap = false) }
                             OutlinedButton(onClick = {
                                 scope.launch {
                                     val d = PlannerEngine.rescheduleTask(ctx, activePlanned.id, toNextFreeSlot = false)
+                                    card = store.cards().firstOrNull { it.id == card.id } ?: card
                                     if (d.isNotEmpty()) msg = trf("Moved to %s", d)
                                 }
-                            }) { Text(tr("Tomorrow")) }
+                            }) { Text(tr("Tomorrow"), maxLines = 1, softWrap = false) }
                             OutlinedButton(onClick = {
                                 scope.launch {
                                     val d = PlannerEngine.rescheduleTask(ctx, activePlanned.id, toNextFreeSlot = true)
+                                    card = store.cards().firstOrNull { it.id == card.id } ?: card
                                     if (d.isNotEmpty()) msg = trf("Moved to %s", d)
                                 }
-                            }) { Text(tr("Next free")) }
-                            TextButton(onClick = { editPlannedRewardFor = activePlanned }) { Text(tr("Reward")) }
+                            }) { Text(tr("Next free"), maxLines = 1, softWrap = false) }
+                            TextButton(onClick = { editPlannedRewardFor = activePlanned }) { Text(tr("Reward"), maxLines = 1, softWrap = false) }
                         }
                     }
                 }
@@ -504,7 +533,7 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                             queuedPlanned.forEach { qt ->
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(qt.task, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text(qt.task, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.Medium)
                                         Text("${qt.minutes}m · +${qt.reward}m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     TextButton(onClick = { scope.launch { PlannerEngine.makeActiveOnPlate(ctx, qt.id) } }) {
@@ -518,7 +547,7 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                                 subjectBacklog.forEach { bt ->
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
-                                            Text(bt.task, style = MaterialTheme.typography.bodyMedium)
+                                            Text(bt.task, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content))
                                             Text("${bt.minutes}m · +${bt.reward}m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         TextButton(onClick = { scope.launch { PlannerEngine.makeActiveOnPlate(ctx, bt.id) } }) {
@@ -539,7 +568,6 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                 weekIdx.forEach { RowFor(it) }
             }
 
-            val dayIdx = card.items.indices.filter { !card.items[it].weekly }
             val secondaryDayCount = dayIdx.count { it != firstOpenDayIdx }
             val known = card.groups.map { it.name }.toSet()
             val showAllChecklist = checklistExpanded || (activePlanned == null && secondaryDayCount == 0)
@@ -585,6 +613,9 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                     val x = if (addWeekly) Weekly.make(t, weekReward.toIntOrNull() ?: Config.WEEKLY_BASE_MIN, due = newDue)
                     else Item(t, false, group = if (card.groups.any { g -> g.name == addGroup }) addGroup else "")
                     commit(card.items + x)
+                    if (!addWeekly) {
+                        scope.launch { PlannerEngine.syncManualAddedToToday(ctx, todayIso, card.title, t, card.minutes) }
+                    }
                     newItem = ""; newDue = 0L
                 }
             }
@@ -647,7 +678,7 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                 ),
                 style = MaterialTheme.typography.bodyMedium
             )
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(56.dp))
         }
     }
     dueDlg?.let { di ->

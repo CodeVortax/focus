@@ -407,7 +407,9 @@ class Store(ctx: Context) {
         var gained = 0
         val plan = cards.filter { it.type == CardType.STUDY && it.dayItems.isNotEmpty() }
         for (c in plan) {
-            val target = c.reward * 60 * c.dayItems.count { it.done } / c.dayItems.size
+            val manual = c.dayItems.filter { !it.paid }
+            if (manual.isEmpty()) continue
+            val target = c.reward * 60 * manual.count { it.done } / manual.size
             val key = "subs_${day()}_${c.id}"
             val have = p.getInt(key, 0)
             if (target != have) { gained += target - have; p.edit().putInt(key, target).apply() }
@@ -620,7 +622,7 @@ class Store(ctx: Context) {
             cards.any { it.type == CardType.STUDY && spent(it.id) > 0L }
 
     // ---- look & feel ----
-    var themeMode: Int                            // 0 follow system, 1 light, 2 dark
+    var themeMode: Int                            // 0 follow system, 1 light, 2 dark, 3 pitch-black AMOLED
         get() = p.getInt("theme_mode", 0)
         set(v) { p.edit().putInt("theme_mode", v).apply() }
     var checkShape: Int                           // 0 circle, 1..6 triangle..octagon, 7 mixed
@@ -1035,6 +1037,15 @@ class Store(ctx: Context) {
         p.edit().putString("fav_ids", f.joinToString(",")).apply()
         return f
     }
+
+    // ---- semantic sound cues ----
+    var soundCuesOn: Boolean
+        get() = p.getBoolean("sound_cues_on", true)
+        set(v) { p.edit().putBoolean("sound_cues_on", v).apply() }
+    fun cueEnabled(key: String): Boolean = p.getBoolean("cue_on_$key", true)
+    fun setCueEnabled(key: String, on: Boolean) { p.edit().putBoolean("cue_on_$key", on).apply() }
+    fun cueUri(key: String): String = p.getString("cue_uri_$key", "") ?: ""
+    fun setCueUri(key: String, uri: String) { p.edit().putString("cue_uri_$key", uri).apply() }
 }
 
 data class PdfEntry(val uri: String, val title: String, val lastPage: Int, val pages: Int)

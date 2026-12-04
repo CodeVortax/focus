@@ -2,6 +2,21 @@
 
 Versions follow `versionName` in `app/build.gradle.kts`. All releases are betas.
 
+## 0.33.0-beta (version code 52)
+
+### Added
+- **Hybrid Calendar & Daily Path** (`CalendarScreen`): weekly recurring templates (`MON`–`SUN`), future date-bound task scheduling with custom rewards, a Daily Path visual timeline (fixed classes/commitments, commute/prep buffers, Habit Anchors, open focus windows, and locked blocks), free-day markers, and one-tap rescheduling to **Tomorrow** or **Next free** day.
+- **One-Task Plate, Sequential Queue & Backlog Pool**: each subject card on Home and Subject shows only **one active primary task** to reduce cognitive overload; extra tasks sit quietly in a queue (`PlannerLogic`, `PlannerEngine`). At midnight (via WorkManager `MidnightRolloverWorker`) or on demand, stale unfinished tasks move into the **Backlog Pool** and feed one item at a time when ready.
+- **Room Database (`focus_planner.db`)**: persistent Room entities/DAOs (`ScheduledTask`, `RecurringRule`, `DailyLog`) built via KSP (`1.9.24-1.0.20`) with unit tests (`PlannerLogicTest`, `FocV2Test`).
+- **`.foc` v2 container format**: adds `"focus": "plan"` (`recurring`, `scheduled`, `habit_anchors`, day-filtered `blocks`, `free_days`) and enhances `"focus": "today"` with `"queue"` and `"habit_anchors"` (exact-time TTS or audio alerts), plus an updated v2 "Copy AI prompt" generator. See [.foc file format](docs/architecture/foc-files.md).
+- **Neon OLED theme preset & glowing neon boxes**: adds the 7th preset (**Neon OLED**) and subtle/crisp neon border accents (`Neon.kt`) on Home, Subject, and Calendar cards. See [Look & theme](docs/guides/themes.md).
+- **Multi-shape Focus Pill & Study launcher upgrades**: top status pill tailored strictly for Focus timer, Focus music, and voice notes with cutout shapes (**Pill**, **Waterdrop**, **Center**, **V shape**), vertical offset support above status icons, mini timer/music capsule indicators, vector icons throughout, and "Allowed apps only under Home launcher" gating.
+
+### Fixed & Changed
+- **Languages (`en`, `ar`, `ru`, `de`, `fr`)**: completed all 1,379+ strings across Arabic (`StringsV30.kt`), Russian (`ru.json`), German (`de.json`), French (`fr.json`), and `ALL_KEYS` so every screen (Calendar, Backlog, One-Task Plate, Themes, Pill, Launcher, Setup, Games) is fully localized.
+- **Music audio coexistence & subject timer notifications**: external players (VLC, YouTube Music, Spotify) no longer lose playback state, and active subject timers publish clear notification progress.
+- **CI workflows**: separated debug test/APK artifacts from signed release artifacts and automated `.1` tag releases.
+
 ## 0.30.0-beta (version code 48)
 
 Study Mate is now `0.2.0-beta` (version code 5).

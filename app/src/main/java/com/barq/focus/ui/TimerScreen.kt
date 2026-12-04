@@ -40,11 +40,14 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextDirection
 import com.barq.focus.data.FocusCard
 import com.barq.focus.data.Store
 import com.barq.focus.service.Alerts
 import com.barq.focus.service.FocusWidgets
 import com.barq.focus.service.Notifier
+import com.barq.focus.service.SoundCue
+import com.barq.focus.service.SoundCueManager
 import com.barq.focus.service.TimerAlarm
 import kotlinx.coroutines.delay
 
@@ -96,7 +99,7 @@ fun TimerScreen(store: Store, card: FocusCard, onExit: () -> Unit) {
         topBar = {
             TopAppBar(
                 windowInsets = TopAppBarDefaults.windowInsets.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-                title = { Text(card.title) },
+                title = { Text(card.title, style = LocalTextStyle.current.copy(textDirection = TextDirection.Content)) },
                 navigationIcon = { IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
             )
         }
@@ -113,6 +116,7 @@ fun TimerScreen(store: Store, card: FocusCard, onExit: () -> Unit) {
                 over = false, running = running, paused = false, color = col, compact = compact,
                 showPlay = !running && !done,
                 onPlayPause = {
+                    SoundCueManager.play(ctx, SoundCue.SPARK_START)
                     endAt = System.currentTimeMillis() + total
                     now = System.currentTimeMillis()
                     store.startActive(card.id, endAt)

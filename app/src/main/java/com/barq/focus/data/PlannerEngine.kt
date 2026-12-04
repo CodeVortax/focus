@@ -90,12 +90,29 @@ object PlannerEngine {
                 logDao.upsert(prev.copy(rolledToBacklogCount = prev.rolledToBacklogCount + count))
             }
 
-            // Update today's planned count
             val todayList = taskDao.getForDate(todayIso)
+            val backlogList = taskDao.getBacklog()
             val curLog = logDao.getByDate(todayIso) ?: DailyLogEntity(date = todayIso)
             val openOrDoneToday = todayList.count { !it.isHabitAnchor }
             if (openOrDoneToday > curLog.plannedCount) {
                 logDao.upsert(curLog.copy(plannedCount = openOrDoneToday))
+            }
+
+            // Strip planner-managed open items from legacy cards if they were rolled to backlog and aren't open today.
+            val backlogKeys = backlogList.map { "${it.subject.trim().lowercase()}|${it.task.trim().lowercase()}" }.toSet()
+            val todayOpenKeys = todayList.filter { !it.isHabitAnchor && it.status != TaskStatus.DONE }
+                .map { "${it.subject.trim().lowercase()}|${it.task.trim().lowercase()}" }.toSet()
+            if (backlogKeys.isNotEmpty()) {
+                val store = Store(ctx)
+                val updatedCards = store.cards().map { c ->
+                    if (c.type != CardType.STUDY) c else c.copy(
+                        items = c.items.filterNot { it.paid && !it.done && !it.weekly &&
+                            "${c.title.trim().lowercase()}|${it.text.trim().lowercase()}" in backlogKeys &&
+                            "${c.title.trim().lowercase()}|${it.text.trim().lowercase()}" !in todayOpenKeys
+                        }
+                    )
+                }
+                store.saveCards(updatedCards)
             }
 
             ensureCardsForSubjects(ctx, todayList.map { it.subject }.distinct())
@@ -130,7 +147,36 @@ object PlannerEngine {
         if (changed) store.saveCards(cards)
     }
 
-    /** Marks [taskId] done, pays treat reward if uncredited, updates DailyLog, and promotes 1 next task from queue/backlog. */
+    /** Materializes a virtual projected recurring task (negative id) into Room so edits/completions persist. */
+    suspend fun materializeTaskIfProjected(ctx: Context, task: ScheduledTaskEntity): ScheduledTaskEntity = withContext(Dispatchers.IO) {
+        if (task.id > 0L) return@withContext task
+        mutex.withLock {
+            val db = FocusPlannerDatabase.get(ctx)
+            val dao = db.scheduledTasks()
+            val existing = dao.getForDate(task.date).firstOrNull {
+                (task.sourceRuleId > 0L && it.sourceRuleId == task.sourceRuleId) ||
+                    (it.subject.equals(task.subject, true) && it.task.equals(task.task, true))
+            }
+            if (existing != null) return@withContext existing
+
+            val open = dao.getOpenForSubject(task.date, task.subject).filter { !it.isHabitAnchor }
+            val status = if (!task.isHabitAnchor && open.none { it.status == TaskStatus.ACTIVE }) {
+                TaskStatus.ACTIVE
+            } else {
+                TaskStatus.QUEUED
+            }
+            val newId = dao.upsert(task.copy(id = 0L, status = status))
+            ensureCardsForSubjects(
+                ctx,
+                listOf(task.subject),
+                mapOf(task.subject.lowercase() to task.minutes),
+                mapOf(task.subject.lowercase() to task.reward)
+            )
+            dao.getById(newId) ?: task.copy(id = newId, status = status)
+        }
+    }
+
+    /** Marks [taskId] done, pays treat reward if uncredited, updates DailyLog & Store card mirror, and promotes 1 next task. */
     suspend fun completeTask(ctx: Context, taskId: Long): ScheduledTaskEntity? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val db = FocusPlannerDatabase.get(ctx)
@@ -143,18 +189,35 @@ object PlannerEngine {
             dao.update(doneTask)
 
             val store = Store(ctx)
-            if (t.reward > 0) {
+            val todayIso = PlannerLogic.todayIso(startHour = store.dayStartHour)
+            val isManualMirror = t.sourceRuleId == -1L
+            if (!isManualMirror && t.reward > 0) {
                 store.earn(t.reward)
                 store.touchDay()
             }
 
-            val todayIso = PlannerLogic.todayIso()
+            if (t.date == todayIso && !t.isHabitAnchor) {
+                val cards = store.cards().toMutableList()
+                val ci = cards.indexOfFirst { it.type == CardType.STUDY && it.title.equals(t.subject, true) }
+                if (ci >= 0) {
+                    val c = cards[ci]
+                    val idx = c.items.indexOfFirst { !it.weekly && it.text.trim().equals(t.task.trim(), true) }
+                    if (idx >= 0) {
+                        val updatedItems = c.items.toMutableList()
+                        updatedItems[idx] = updatedItems[idx].copy(done = true, paid = if (isManualMirror) updatedItems[idx].paid else true)
+                        cards[ci] = c.copy(items = updatedItems)
+                        store.saveCards(cards)
+                    }
+                }
+                store.settle(store.cards())
+            }
+
             val logDao = db.dailyLogs()
             val log = logDao.getByDate(todayIso) ?: DailyLogEntity(date = todayIso)
             logDao.upsert(
                 log.copy(
                     completedCount = log.completedCount + 1,
-                    treatEarnedMin = log.treatEarnedMin + t.reward,
+                    treatEarnedMin = log.treatEarnedMin + (if (isManualMirror) 0 else t.reward),
                 )
             )
 
@@ -181,7 +244,7 @@ object PlannerEngine {
         mutex.withLock {
             val dao = FocusPlannerDatabase.get(ctx).scheduledTasks()
             val target = dao.getById(taskId) ?: return@withContext
-            val today = PlannerLogic.todayIso()
+            val today = PlannerLogic.todayIso(startHour = Store(ctx).dayStartHour)
             val useDate = if (target.status == TaskStatus.BACKLOG) today else target.date
             val siblings = dao.getOpenForSubject(useDate, target.subject).filter { !it.isHabitAnchor && it.id != target.id }
             siblings.filter { it.status == TaskStatus.ACTIVE }.forEach {
@@ -237,10 +300,103 @@ object PlannerEngine {
                 )
             )
             ensureCardsForSubjects(ctx, listOf(cleanSubj), mapOf(cleanSubj.lowercase() to minutes), mapOf(cleanSubj.lowercase() to reward))
-            if (date == PlannerLogic.todayIso() && isHabitAnchor && timeHm.isNotBlank()) {
+            val todayIso = PlannerLogic.todayIso(startHour = Store(ctx).dayStartHour)
+            if (date == todayIso && isHabitAnchor && timeHm.isNotBlank()) {
                 scheduleHabitAnchorEvent(ctx, cleanTask, date, timeHm, ttsPrompt, audioUri, id)
             }
             id
+        }
+    }
+
+    /** Mirrors a task added manually inside SubjectScreen onto Today's Room plate/queue. */
+    suspend fun syncManualAddedToToday(ctx: Context, todayIso: String, subject: String, taskText: String, minutes: Int) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val dao = FocusPlannerDatabase.get(ctx).scheduledTasks()
+            val cleanSubj = subject.trim()
+            val cleanTask = taskText.trim()
+            if (cleanSubj.isEmpty() || cleanTask.isEmpty()) return@withContext
+            if (dao.existsBySubjectAndTask(todayIso, cleanSubj, cleanTask)) return@withContext
+            val open = dao.getOpenForSubject(todayIso, cleanSubj).filter { !it.isHabitAnchor }
+            val status = if (open.none { it.status == TaskStatus.ACTIVE }) TaskStatus.ACTIVE else TaskStatus.QUEUED
+            dao.upsert(
+                ScheduledTaskEntity(
+                    date = todayIso,
+                    subject = cleanSubj,
+                    task = cleanTask,
+                    minutes = minutes.coerceIn(5, 600),
+                    reward = 0,
+                    status = status,
+                    sourceRuleId = -1L,
+                    sortOrder = open.size,
+                )
+            )
+        }
+    }
+
+    /** Mirrors a manual TaskRow toggle inside SubjectScreen back to Today's Room task. */
+    suspend fun syncManualToggledOnToday(ctx: Context, todayIso: String, subject: String, taskText: String, done: Boolean) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val dao = FocusPlannerDatabase.get(ctx).scheduledTasks()
+            val match = dao.getForDate(todayIso).firstOrNull {
+                !it.isHabitAnchor && it.subject.equals(subject, true) && it.task.trim().equals(taskText.trim(), true)
+            } ?: return@withContext
+            if (done && match.status != TaskStatus.DONE) {
+                dao.update(match.copy(status = TaskStatus.DONE, completedAt = System.currentTimeMillis()))
+                val remaining = dao.getOpenForSubject(todayIso, match.subject).filter { !it.isHabitAnchor && it.id != match.id }
+                if (remaining.none { it.status == TaskStatus.ACTIVE }) {
+                    remaining.firstOrNull { it.status == TaskStatus.QUEUED }?.let { dao.update(it.copy(status = TaskStatus.ACTIVE)) }
+                }
+            } else if (!done && match.status == TaskStatus.DONE) {
+                val open = dao.getOpenForSubject(todayIso, match.subject).filter { !it.isHabitAnchor }
+                val newStatus = if (open.none { it.status == TaskStatus.ACTIVE }) TaskStatus.ACTIVE else TaskStatus.QUEUED
+                dao.update(match.copy(status = newStatus, completedAt = 0L))
+            }
+        }
+    }
+
+    /** Mirrors a manual TaskRow deletion inside SubjectScreen to Today's Room task. */
+    suspend fun syncManualDeletedOnToday(ctx: Context, todayIso: String, subject: String, taskText: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val dao = FocusPlannerDatabase.get(ctx).scheduledTasks()
+            val match = dao.getForDate(todayIso).firstOrNull {
+                !it.isHabitAnchor && it.subject.equals(subject, true) && it.task.trim().equals(taskText.trim(), true)
+            } ?: return@withContext
+            dao.deleteById(match.id)
+            if (match.status == TaskStatus.ACTIVE) {
+                val remaining = dao.getOpenForSubject(todayIso, match.subject).filter { !it.isHabitAnchor }
+                if (remaining.none { it.status == TaskStatus.ACTIVE }) {
+                    remaining.firstOrNull { it.status == TaskStatus.QUEUED }?.let { dao.update(it.copy(status = TaskStatus.ACTIVE)) }
+                }
+            }
+        }
+    }
+
+    /** Deletes a concrete Room task and keeps Store's today card mirror + Next Active task in sync. */
+    suspend fun deleteTask(ctx: Context, task: ScheduledTaskEntity) = withContext(Dispatchers.IO) {
+        if (task.id <= 0L) return@withContext
+        mutex.withLock {
+            val dao = FocusPlannerDatabase.get(ctx).scheduledTasks()
+            dao.deleteById(task.id)
+            val store = Store(ctx)
+            val todayIso = PlannerLogic.todayIso(startHour = store.dayStartHour)
+            if (task.date == todayIso && !task.isHabitAnchor) {
+                val cards = store.cards().toMutableList()
+                val ci = cards.indexOfFirst { it.type == CardType.STUDY && it.title.equals(task.subject, true) }
+                if (ci >= 0) {
+                    val filtered = cards[ci].items.filterNot { !it.weekly && it.text.trim().equals(task.task.trim(), true) }
+                    if (filtered.size != cards[ci].items.size) {
+                        cards[ci] = cards[ci].copy(items = filtered)
+                        store.saveCards(cards)
+                        store.settle(store.cards())
+                    }
+                }
+            }
+            if (task.status == TaskStatus.ACTIVE) {
+                val remaining = dao.getOpenForSubject(task.date, task.subject).filter { !it.isHabitAnchor }
+                if (remaining.none { it.status == TaskStatus.ACTIVE }) {
+                    remaining.firstOrNull { it.status == TaskStatus.QUEUED }?.let { dao.update(it.copy(status = TaskStatus.ACTIVE)) }
+                }
+            }
         }
     }
 
@@ -250,7 +406,8 @@ object PlannerEngine {
             val db = FocusPlannerDatabase.get(ctx)
             val dao = db.scheduledTasks()
             val t = dao.getById(taskId) ?: return@withContext ""
-            val today = PlannerLogic.todayIso()
+            val store = Store(ctx)
+            val today = PlannerLogic.todayIso(startHour = store.dayStartHour)
             val baseDate = if (t.date >= today) t.date else today
             val targetDate = if (toNextFreeSlot) {
                 PlannerLogic.nextFreeSlotDate(
@@ -271,12 +428,24 @@ object PlannerEngine {
             }
             dao.update(t.copy(date = targetDate, status = targetStatus))
 
-            // If we moved the active task off today, promote the next queued item (or 1 backlog item) on the source date!
-            if (t.status == TaskStatus.ACTIVE && t.date == today) {
-                val leftToday = dao.getOpenForSubject(today, t.subject).filter { !it.isHabitAnchor }
-                if (leftToday.none { it.status == TaskStatus.ACTIVE }) {
-                    val q = leftToday.firstOrNull { it.status == TaskStatus.QUEUED }
-                    if (q != null) dao.update(q.copy(status = TaskStatus.ACTIVE))
+            // Remove matching open item from today's FocusCard mirror if it moved off Today
+            if (t.date == today && targetDate != today && !t.isHabitAnchor) {
+                val cards = store.cards().toMutableList()
+                val ci = cards.indexOfFirst { it.type == CardType.STUDY && it.title.equals(t.subject, true) }
+                if (ci >= 0) {
+                    val filtered = cards[ci].items.filterNot { !it.done && !it.weekly && it.text.trim().equals(t.task.trim(), true) }
+                    if (filtered.size != cards[ci].items.size) {
+                        cards[ci] = cards[ci].copy(items = filtered)
+                        store.saveCards(cards)
+                    }
+                }
+            }
+
+            // If we moved the active task off today/source date, promote the next queued item!
+            if (t.status == TaskStatus.ACTIVE) {
+                val leftOnSource = dao.getOpenForSubject(t.date, t.subject).filter { !it.isHabitAnchor }
+                if (leftOnSource.none { it.status == TaskStatus.ACTIVE }) {
+                    leftOnSource.firstOrNull { it.status == TaskStatus.QUEUED }?.let { dao.update(it.copy(status = TaskStatus.ACTIVE)) }
                 }
             }
             targetDate

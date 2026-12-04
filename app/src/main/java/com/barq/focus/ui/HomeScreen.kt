@@ -116,6 +116,8 @@ import com.barq.focus.data.FocusPlannerDatabase
 import com.barq.focus.data.PlannerEngine
 import com.barq.focus.data.PlannerLogic
 import com.barq.focus.data.TaskStatus
+import com.barq.focus.service.SoundCue
+import com.barq.focus.service.SoundCueManager
 import com.barq.focus.ui.theme.FocusBrandFont
 import com.barq.focus.ui.theme.neonBoxModifier
 
@@ -135,7 +137,7 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
     val backlogPlanned by plannerDb.scheduledTasks().observeBacklog().collectAsState(initial = emptyList())
     val setupOk = remember(rev) { Perms.ready(ctx) && Perms.accessibility(ctx) }
     val running = remember(rev) { cards.firstOrNull { it.id == store.activeCardId } }
-    val (done, total) = remember(rev, cards) { store.progress(cards) }
+    val (done, total) = remember(rev, cards, todayPlanned) { PlannerLogic.unifiedProgress(cards, todayPlanned) }
     val look = AppTheme.effective
     val greeting = remember(rev) { store.support(Moment.HOME_GREETING) }.takeIf { look?.homeShowGreeting != false }
     val swipes = remember(rev) { store.shortsSwipes() }
@@ -202,18 +204,26 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
                     }
                 }
             }
-            greeting?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)) }
+            greeting?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
             // the one thing to do next: keep going with the running timer, or start the first subject that still has something to do
             val next = running ?: cards.firstOrNull { c ->
                 c.type == CardType.STUDY && (
                     c.dayItems.any { i -> !i.done } ||
-                        todayPlanned.any { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.subject.equals(c.title, true) }
+                        todayPlanned.any { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.status != TaskStatus.BACKLOG && it.subject.equals(c.title, true) }
                     )
             }
             next?.let { n ->
                 val label = if (running != null) trf("Continue: %s", n.title) else trf("Start: %s", n.title)
                 val go1 = { if (running != null) onOpen(n) else open(n) }
                 val spark5 = {
+                    SoundCueManager.play(ctx, SoundCue.SPARK_START)
                     store.startActive(n.id, System.currentTimeMillis() + 5 * 60_000L)
                     store.challengeAccepted()
                     Alerts.stop(); TimerAlarm.reschedule(ctx, store); Notifier.syncTimer(ctx, store); FocusWidgets.refresh(ctx, true)
@@ -325,7 +335,7 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
                 onOpen = { open(it) }, onMenu = { cardMenu = it }, onAdd = { showAddMenu = true },
                 modifier = Modifier.weight(1f),
                 plannedFor = { c ->
-                    todayPlanned.filter { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.subject.equals(c.title, ignoreCase = true) }
+                    todayPlanned.filter { !it.isHabitAnchor && it.status != TaskStatus.BACKLOG && it.subject.equals(c.title, ignoreCase = true) }
                 }
             )
         }
@@ -344,7 +354,12 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
     if (showLayouts) LayoutPicker(layoutId, { layoutId = it; store.homeLayout = it; showLayouts = false }) { showLayouts = false }
     if (rolling) {
         // "Challenge me": spin through the subjects that still have tasks, land on one, open it (it then picks a task)
-        val cand = cards.filter { it.type == CardType.STUDY && it.dayItems.any { i -> !i.done } }
+        val cand = cards.filter { c ->
+            c.type == CardType.STUDY && (
+                c.dayItems.any { i -> !i.done } ||
+                    todayPlanned.any { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.status != TaskStatus.BACKLOG && it.subject.equals(c.title, true) }
+                )
+        }
         var shown by remember { mutableStateOf("") }
         LaunchedEffect(Unit) {
             if (cand.isEmpty()) { rolling = false; return@LaunchedEffect }
@@ -470,14 +485,11 @@ internal fun CardTile(
     onLong: () -> Unit
 ) {
     val col = Color(c.color)
-    val legacyTotal = c.dayItems.size
-    val legacyDone = c.dayItems.count { it.done }
-    val t = if (legacyTotal == 0 && plannedOpen.isNotEmpty()) plannedOpen.size else legacyTotal
-    val d = if (legacyTotal == 0 && plannedOpen.isNotEmpty()) 0 else legacyDone
-    val left = t - d
-    val activeTask = plannedOpen.firstOrNull { it.status == TaskStatus.ACTIVE }?.task
-        ?: plannedOpen.firstOrNull()?.task
-        ?: c.dayItems.firstOrNull { !it.done }?.text
+    val st = PlannerLogic.unifiedSubjectStats(c, plannedOpen)
+    val t = st.total
+    val d = st.done
+    val left = st.left
+    val activeTask = st.activeTask
     val glow = c.type == CardType.STUDY && left > 0
     val timeText = if (spentMin > 0) fmtMin(spentMin) else ""
     val cornerDp = 24.dp
@@ -506,7 +518,7 @@ internal fun CardTile(
                     else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             activeTask ?: "",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                             fontWeight = FontWeight.Bold,
                             color = col,
                             maxLines = 2,
