@@ -130,6 +130,7 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
     var queueExpanded by remember { mutableStateOf(false) }
     var checklistExpanded by remember { mutableStateOf(false) }
     var editPlannedRewardFor by remember { mutableStateOf<ScheduledTaskEntity?>(null) }
+    var celebration by remember { mutableStateOf<RewardCelebration?>(null) }
 
     val todayIso = remember { PlannerLogic.todayIso(startHour = store.dayStartHour) }
     val plannerDb = remember { FocusPlannerDatabase.get(ctx) }
@@ -210,6 +211,14 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
         if (v) {
             SoundCueManager.play(ctx, if (willClearSubject) SoundCue.SUBJECT_CLEARED else SoundCue.TASK_COMPLETE)
             store.support(com.barq.focus.data.Moment.TASK_DONE)?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show() }
+            val nextOpen = card.items.firstOrNull { !it.done && it.text != x.text }?.text
+            val rewardMin = if (x.weekly) (award / 60).coerceAtLeast(0) else ((card.reward / total.coerceAtLeast(1)).coerceAtLeast(0))
+            celebration = RewardCelebration(
+                title = if (willClearSubject) tr("Plate cleared!") else tr("Task complete!"),
+                rewardMin = rewardMin,
+                nextSubject = card.title,
+                nextTaskTitle = nextOpen
+            )
         }
     }
 
@@ -476,6 +485,12 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                                     PlannerEngine.completeTask(ctx, activePlanned.id)
                                     card = store.cards().firstOrNull { it.id == card.id } ?: card
                                     if (activePlanned.reward > 0) msg = trf("+%s min added to your treat bank", activePlanned.reward.toString())
+                                    celebration = RewardCelebration(
+                                        title = if (willClear) tr("Plate cleared!") else tr("Task complete!"),
+                                        rewardMin = activePlanned.reward,
+                                        nextSubject = card.title,
+                                        nextTaskTitle = queuedPlanned.firstOrNull()?.task
+                                    )
                                 }
                             }) { Text(tr("Done"), maxLines = 1, softWrap = false) }
                             OutlinedButton(onClick = {
@@ -801,6 +816,24 @@ fun SubjectScreen(store: Store, initial: FocusCard, onExit: () -> Unit, onSettin
                 }) { Text(tr("Save")) }
             },
             dismissButton = { TextButton(onClick = { editPlannedRewardFor = null }) { Text(tr("Cancel")) } }
+        )
+    }
+
+    celebration?.let { cel ->
+        val hasNext = done < total
+        RewardCelebrationDialog(
+            celebration = cel,
+            store = store,
+            onNextTask = if (hasNext) {
+                {
+                    if (!running) {
+                        SoundCueManager.play(ctx, SoundCue.SPARK_START)
+                        store.startActive(card.id, System.currentTimeMillis() + card.minutes * 60_000L)
+                        refresh()
+                    }
+                }
+            } else null,
+            onDismiss = { celebration = null }
         )
     }
 }

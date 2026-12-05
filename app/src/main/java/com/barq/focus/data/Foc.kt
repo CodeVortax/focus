@@ -421,6 +421,7 @@ object Foc {
             )
         }
         store.saveBlocks(dedupeUpsertBlocks(store.blocks(), out, replace))
+        com.barq.focus.service.PreEventNudger.rescheduleAsync(ctx)
         return out.size
     }
 

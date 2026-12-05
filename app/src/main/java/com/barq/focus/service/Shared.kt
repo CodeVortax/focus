@@ -40,4 +40,6 @@ object Shared {
     @Volatile var settingsFocus: String? = null     // "sound:<cardId>": Settings opens that block and highlights the row
     @Volatile var pendingGo: String? = null       // a notification or widget asked to open a screen: "music", "card:12" ...
     var goTick by mutableIntStateOf(0)
+    @Volatile var activePreNudge: ActivePreNudge? = null
+    var preNudgeTick by mutableIntStateOf(0)
 }

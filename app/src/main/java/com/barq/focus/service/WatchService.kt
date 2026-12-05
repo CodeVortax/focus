@@ -324,7 +324,10 @@ class WatchService : Service() {
         FocusWidgets.refresh(this)
         pill.update(store, cur, overlay.showing, screenOn())
         if (tick++ % 3 == 0) pollMusic(now)
-        if (tick % 5 == 2 && Reminders.tickEvents(this)) Reminders.rescheduleEvents(this)
+        if (tick % 5 == 2) {
+            if (Reminders.tickEvents(this)) Reminders.rescheduleEvents(this)
+            PreEventNudger.onAlarmFired(this)
+        }
         if (tick % 30 == 1) refreshNotifs()
         if (tick % 10 == 3) checkAccessibility(now)
         if (tick % 30 == 11) checkPermissions()

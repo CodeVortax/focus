@@ -20,6 +20,7 @@
 package com.barq.focus.data
 
 import android.content.Context
+import com.barq.focus.service.PreEventNudger
 import com.barq.focus.service.Reminders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -117,6 +118,7 @@ object PlannerEngine {
 
             ensureCardsForSubjects(ctx, todayList.map { it.subject }.distinct())
             scheduleHabitAnchorsForToday(ctx, todayIso, todayList)
+            PreEventNudger.rescheduleAsync(ctx)
             result.fedFromBacklogCount
         }
     }
@@ -145,6 +147,62 @@ object PlannerEngine {
             }
         }
         if (changed) store.saveCards(cards)
+    }
+
+    /** Finds or creates a Study [FocusCard] for [subject] so a timer can launch immediately. */
+    fun ensureCardForSubject(ctx: Context, subject: String, preferredMinutes: Int = 60, preferredReward: Int = 10): FocusCard? {
+        val clean = subject.trim()
+        if (clean.isEmpty()) return null
+        ensureCardsForSubjects(
+            ctx,
+            listOf(clean),
+            mapOf(clean.lowercase() to preferredMinutes.coerceIn(5, 600)),
+            mapOf(clean.lowercase() to preferredReward.coerceIn(0, 600))
+        )
+        return Store(ctx).cards().firstOrNull { it.type == CardType.STUDY && it.title.equals(clean, ignoreCase = true) }
+    }
+
+    /** Assigns an existing (today, future, backlog, or virtual recurring) task to [dateIso] at [timeHm]. */
+    suspend fun assignTaskToWindow(
+        ctx: Context,
+        dateIso: String,
+        task: ScheduledTaskEntity,
+        timeHm: String,
+    ): ScheduledTaskEntity? = withContext(Dispatchers.IO) {
+        val real = if (task.id <= 0L) materializeTaskIfProjected(ctx, task.copy(date = dateIso, timeHm = timeHm)) else task
+        mutex.withLock {
+            val dao = FocusPlannerDatabase.get(ctx).scheduledTasks()
+            val cur = dao.getById(real.id) ?: real
+            val fromDate = cur.date
+            val openOnTarget = dao.getOpenForSubject(dateIso, cur.subject).filter { !it.isHabitAnchor && it.id != cur.id }
+            val nextStatus = when {
+                cur.isHabitAnchor -> cur.status
+                cur.status == TaskStatus.ACTIVE && fromDate == dateIso -> TaskStatus.ACTIVE
+                openOnTarget.none { it.status == TaskStatus.ACTIVE } -> TaskStatus.ACTIVE
+                else -> TaskStatus.QUEUED
+            }
+            val updated = cur.copy(
+                date = dateIso,
+                timeHm = timeHm.trim(),
+                status = nextStatus,
+                sortOrder = PlannerLogic.parseHmMinutes(timeHm) ?: cur.sortOrder,
+            )
+            dao.update(updated)
+            if (cur.status == TaskStatus.ACTIVE && fromDate != dateIso) {
+                val left = dao.getOpenForSubject(fromDate, cur.subject).filter { !it.isHabitAnchor }
+                if (left.none { it.status == TaskStatus.ACTIVE }) {
+                    left.firstOrNull { it.status == TaskStatus.QUEUED }?.let { dao.update(it.copy(status = TaskStatus.ACTIVE)) }
+                }
+            }
+            ensureCardsForSubjects(
+                ctx,
+                listOf(updated.subject),
+                mapOf(updated.subject.lowercase() to updated.minutes),
+                mapOf(updated.subject.lowercase() to updated.reward)
+            )
+            PreEventNudger.rescheduleAsync(ctx)
+            updated
+        }
     }
 
     /** Materializes a virtual projected recurring task (negative id) into Room so edits/completions persist. */
@@ -235,6 +293,7 @@ object PlannerEngine {
                     }
                 }
             }
+            PreEventNudger.rescheduleAsync(ctx)
             doneTask
         }
     }
@@ -304,6 +363,7 @@ object PlannerEngine {
             if (date == todayIso && isHabitAnchor && timeHm.isNotBlank()) {
                 scheduleHabitAnchorEvent(ctx, cleanTask, date, timeHm, ttsPrompt, audioUri, id)
             }
+            PreEventNudger.rescheduleAsync(ctx)
             id
         }
     }
@@ -397,6 +457,7 @@ object PlannerEngine {
                     remaining.firstOrNull { it.status == TaskStatus.QUEUED }?.let { dao.update(it.copy(status = TaskStatus.ACTIVE)) }
                 }
             }
+            PreEventNudger.rescheduleAsync(ctx)
         }
     }
 
@@ -448,6 +509,7 @@ object PlannerEngine {
                     leftOnSource.firstOrNull { it.status == TaskStatus.QUEUED }?.let { dao.update(it.copy(status = TaskStatus.ACTIVE)) }
                 }
             }
+            PreEventNudger.rescheduleAsync(ctx)
             targetDate
         }
     }

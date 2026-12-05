@@ -493,7 +493,10 @@ object PlannerLogic {
         val sorted = busy.sortedWith(compareBy<TimelineSlot> { it.startMin }.thenBy { it.endMin })
         val timeline = ArrayList<TimelineSlot>()
         val limit = dayEndHour * 60
-        var cursor = maxOf(dayStartHour * 60, nowMin ?: 0).coerceAtMost(limit)
+        // Hide early-morning open windows before 08:00 if nothing is scheduled before then.
+        val hasEarlyItems = sorted.any { it.startMin < 8 * 60 }
+        val effectiveStartMin = if (dayStartHour < 8 && !hasEarlyItems) 8 * 60 else dayStartHour * 60
+        var cursor = maxOf(effectiveStartMin, nowMin ?: 0).coerceAtMost(limit)
 
         for (slot in sorted) {
             if (slot.startMin > cursor && slot.startMin - cursor >= 25) {
@@ -520,5 +523,101 @@ object PlannerLogic {
             )
         }
         return timeline.sortedWith(compareBy<TimelineSlot> { it.startMin }.thenBy { it.kind.ordinal })
+    }
+
+    data class PreEventNudgeCandidate(
+        val key: String,
+        val kind: String, // "class", "habit", "focus"
+        val title: String,
+        val subject: String,
+        val eventStartMs: Long,
+        val nudgeAtMs: Long,
+        val ttsPrompt: String = "",
+        val audioUri: String = "",
+    )
+
+    /**
+     * Computes 10-minute pre-event nudges for [dateIso] across active [blocks], timed open [tasksForDate],
+     * and non-materialized matching [rules].
+     */
+    fun computePreEventNudges(
+        dateIso: String,
+        tasksForDate: List<ScheduledTaskEntity>,
+        rules: List<RecurringRuleEntity>,
+        blocks: List<Block>,
+        leadMinutes: Int = 10,
+    ): List<PreEventNudgeCandidate> {
+        val out = ArrayList<PreEventNudgeCandidate>()
+        val seenKeys = HashSet<String>()
+        val dowBit = dowBit(dateIso)
+        val leadMs = leadMinutes.coerceAtLeast(1) * 60_000L
+
+        // 1. Scheduled blocks (class / focus)
+        for (b in blocks) {
+            if (!b.activeOn(dateIso, dowBit)) continue
+            val hm = formatHm(b.startMin)
+            val startMs = dateTimeMillis(dateIso, hm) ?: continue
+            val kind = if (b.lock) "focus" else "class"
+            val key = "blk:${b.name.trim().lowercase()}:$hm"
+            if (seenKeys.add(key)) {
+                out += PreEventNudgeCandidate(
+                    key = key,
+                    kind = kind,
+                    title = b.name,
+                    subject = b.name,
+                    eventStartMs = startMs,
+                    nudgeAtMs = startMs - leadMs,
+                )
+            }
+        }
+
+        // 2. Timed open tasks / habit anchors for today
+        val materializedKeys = HashSet<String>()
+        for (t in tasksForDate) {
+            materializedKeys += "${t.subject.trim().lowercase()}|${t.timeHm.trim()}"
+            if (t.status == TaskStatus.DONE || t.timeHm.isBlank()) continue
+            val startMs = dateTimeMillis(dateIso, t.timeHm) ?: continue
+            val kind = if (t.isHabitAnchor) "habit" else "focus"
+            val key = "tsk:${t.id}:${t.timeHm}"
+            if (seenKeys.add(key)) {
+                out += PreEventNudgeCandidate(
+                    key = key,
+                    kind = kind,
+                    title = t.task,
+                    subject = t.subject,
+                    eventStartMs = startMs,
+                    nudgeAtMs = startMs - leadMs,
+                    ttsPrompt = t.ttsPrompt,
+                    audioUri = t.audioUri,
+                )
+            }
+        }
+
+        // 3. Enabled recurring rules not yet materialized for today
+        for (r in rules) {
+            if (!r.enabled || r.timeHm.isBlank() || !matchesDay(r.daysMask, dateIso)) continue
+            if ("${r.subject.trim().lowercase()}|${r.timeHm.trim()}" in materializedKeys) continue
+            val startMs = dateTimeMillis(dateIso, r.timeHm) ?: continue
+            val kind = when (r.kind) {
+                RuleKind.FIXED -> "class"
+                RuleKind.HABIT -> "habit"
+                else -> "focus"
+            }
+            val key = "rule:${r.id}:${r.timeHm}"
+            if (seenKeys.add(key)) {
+                out += PreEventNudgeCandidate(
+                    key = key,
+                    kind = kind,
+                    title = r.task.ifBlank { r.subject },
+                    subject = r.subject,
+                    eventStartMs = startMs,
+                    nudgeAtMs = startMs - leadMs,
+                    ttsPrompt = r.ttsPrompt,
+                    audioUri = r.audioUri,
+                )
+            }
+        }
+
+        return out.sortedBy { it.nudgeAtMs }
     }
 }

@@ -96,6 +96,29 @@ fun FocusApp() {
     // where a notification or widget tap wants to land: "music", "trophies", "card:<id>", "card:active" ...
     fun route(go: String) {
         when {
+            go.startsWith("nudge_start:") -> {
+                val payload = go.removePrefix("nudge_start:").split("|")
+                val dateIso = payload.getOrNull(0).orEmpty()
+                val key = payload.getOrNull(1).orEmpty()
+                val subject = payload.getOrNull(2).orEmpty()
+                if (key.isNotEmpty()) com.barq.focus.service.PreEventNudger.dismiss(ctx, dateIso, key)
+                val match = store.cards().firstOrNull { it.type == CardType.STUDY && it.title.equals(subject, ignoreCase = true) }
+                if (match != null) {
+                    if (store.activeCardId == -1L) {
+                        com.barq.focus.service.SoundCueManager.play(ctx, com.barq.focus.service.SoundCue.SPARK_START)
+                        store.startActive(match.id, System.currentTimeMillis() + match.minutes * 60_000L)
+                        com.barq.focus.service.Alerts.stop()
+                        com.barq.focus.service.TimerAlarm.reschedule(ctx, store)
+                        com.barq.focus.service.Notifier.syncTimer(ctx, store)
+                        com.barq.focus.service.FocusWidgets.refresh(ctx, true)
+                    }
+                    if (stack.size > 1) reset("home")
+                    open(match)
+                } else {
+                    if (stack.size > 1) reset("home")
+                    push("calendar")
+                }
+            }
             go.startsWith("card:") -> {
                 val id = if (go == "card:active") store.activeCardId else go.removePrefix("card:").toLongOrNull() ?: -1L
                 val c = store.cards().firstOrNull { it.id == id }
@@ -173,7 +196,7 @@ fun FocusApp() {
                         "trophies" -> TrophiesScreen(store, back)
                         "log" -> LogScreen(db, back)
                         "schedule" -> ScheduleScreen(store, back)
-                        "calendar" -> CalendarScreen(store, back)
+                        "calendar" -> CalendarScreen(store, back, onOpenSubject = { open(it) })
                         "events" -> EventsScreen(back)
                         "launcher" -> LauncherScreen(store, back)
                         "theme" -> ThemeScreen(store, back)
@@ -183,6 +206,42 @@ fun FocusApp() {
                     }
                 }
             }
+        }
+        val nudgeTick = Shared.preNudgeTick
+        val activeNudge = remember(nudgeTick) { Shared.activePreNudge }
+        activeNudge?.let { nudge ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { com.barq.focus.service.PreEventNudger.dismiss(ctx, nudge.dateIso, nudge.key, nudge.notifId) },
+                title = {
+                    androidx.compose.material3.Text(
+                        com.barq.focus.data.trf("%s starts at %s — ready?", nudge.title, com.barq.focus.service.Reminders.clock(nudge.eventStartMs))
+                    )
+                },
+                text = {
+                    androidx.compose.material3.Text(com.barq.focus.data.tr("Scheduled session starting soon. Jump in now or snooze for 10 minutes."))
+                },
+                confirmButton = {
+                    androidx.compose.material3.Button(onClick = {
+                        route("nudge_start:${nudge.dateIso}|${nudge.key}|${nudge.subject}|${nudge.title}")
+                    }) {
+                        androidx.compose.material3.Text(com.barq.focus.data.tr("Start Now"))
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.foundation.layout.Row {
+                        androidx.compose.material3.TextButton(onClick = {
+                            com.barq.focus.service.PreEventNudger.snooze10m(ctx, nudge.dateIso, nudge.key, nudge.notifId)
+                        }) {
+                            androidx.compose.material3.Text(com.barq.focus.data.tr("Snooze 10m"))
+                        }
+                        androidx.compose.material3.TextButton(onClick = {
+                            com.barq.focus.service.PreEventNudger.dismiss(ctx, nudge.dateIso, nudge.key, nudge.notifId)
+                        }) {
+                            androidx.compose.material3.Text(com.barq.focus.data.tr("Dismiss"))
+                        }
+                    }
+                }
+            )
         }
     }
 }

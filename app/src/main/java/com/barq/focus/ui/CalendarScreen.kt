@@ -105,8 +105,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.rememberModalBottomSheetState
 import com.barq.focus.data.CardType
 import com.barq.focus.data.DailyLogEntity
+import com.barq.focus.data.FocusCard
 import com.barq.focus.data.FocusPlannerDatabase
 import com.barq.focus.data.PlannerEngine
 import com.barq.focus.data.PlannerLogic
@@ -117,8 +126,12 @@ import com.barq.focus.data.Store
 import com.barq.focus.data.TaskStatus
 import com.barq.focus.data.tr
 import com.barq.focus.data.trf
+import com.barq.focus.service.Alerts
+import com.barq.focus.service.FocusWidgets
+import com.barq.focus.service.Notifier
 import com.barq.focus.service.SoundCue
 import com.barq.focus.service.SoundCueManager
+import com.barq.focus.service.TimerAlarm
 import com.barq.focus.ui.theme.AppTheme
 import com.barq.focus.ui.theme.neonBoxModifier
 import kotlinx.coroutines.Dispatchers
@@ -130,14 +143,19 @@ import java.util.Locale
 /**
  * Hybrid Calendar & Daily Path Timeline screen:
  * - Date horizon strip with Free/Low-commitment day flags
- * - Visual vertical timeline (fixed blocks, commute buffers, habit anchors, open focus gaps, timed tasks)
- * - ADHD One-Task Plate per subject + Queue + Backlog Pool (max 1 item fed back at a time)
- * - One-Tap Reschedule ("Tomorrow" or "Next Free Slot") and quick Treat reward editing
+ * - Collapsible compact horizontal One-Task Plate carousel
+ * - Interactive Visual vertical timeline (fixed blocks, commute buffers, habit anchors, open focus gaps -> slot picker, timed tasks)
+ * - Live glowing "Now" marker with auto-scroll on Today
+ * - One-Tap Reschedule ("Tomorrow" or "Next Free Slot") and quick Treat reward celebration
  * - Weekly Recurring Templates builder (MON..SUN)
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun CalendarScreen(store: Store, onBack: () -> Unit) {
+fun CalendarScreen(
+    store: Store,
+    onBack: () -> Unit,
+    onOpenSubject: (FocusCard) -> Unit = {},
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val db = remember { FocusPlannerDatabase.get(ctx) }
@@ -159,8 +177,13 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
     val logsMap = remember(logsList) { logsList.associateBy { it.date } }
 
     val blocks = remember(selectedDate) { store.blocks() }
-    val existingSubjects = remember {
-        store.cards().filter { it.type == CardType.STUDY }.map { it.title }
+    val existingSubjects = remember(dateTasks, allRules) {
+        (store.cards().filter { it.type == CardType.STUDY }.map { it.title } +
+            allRules.map { it.subject } +
+            dateTasks.map { it.subject })
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
     }
     val horizonDates = remember(todayIso) { (0..13).map { PlannerLogic.addDays(todayIso, it) } }
 
@@ -169,12 +192,26 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
     var showAddRule by remember { mutableStateOf(false) }
     var editRewardFor by remember { mutableStateOf<ScheduledTaskEntity?>(null) }
     var showQueueForSubject by remember { mutableStateOf<String?>(null) }
+    var slotPickerTarget by remember { mutableStateOf<PlannerLogic.TimelineSlot?>(null) }
+    var celebration by remember { mutableStateOf<RewardCelebration?>(null) }
 
     val neonPrimary = MaterialTheme.colorScheme.primary
     val neonAccent = MaterialTheme.colorScheme.tertiary
     val isNeon = AppTheme.isNeonOled
 
     fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+
+    fun startTimerNow(subject: String, minutes: Int, reward: Int) {
+        val card = PlannerEngine.ensureCardForSubject(ctx, subject, minutes, reward) ?: return
+        SoundCueManager.play(ctx, SoundCue.SPARK_START)
+        store.startActive(card.id, System.currentTimeMillis() + minutes.coerceIn(5, 600) * 60_000L)
+        store.challengeAccepted()
+        Alerts.stop()
+        TimerAlarm.reschedule(ctx, store)
+        Notifier.syncTimer(ctx, store)
+        FocusWidgets.refresh(ctx, true)
+        onOpenSubject(card)
+    }
 
     Scaffold(
         topBar = {
@@ -348,8 +385,13 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
                         scope.launch {
                             val real = PlannerEngine.materializeTaskIfProjected(ctx, t)
                             PlannerEngine.completeTask(ctx, real.id)
-                            SoundCueManager.play(ctx, SoundCue.TASK_COMPLETE)
-                            toast(if (real.reward > 0) trf("+%d min reward earned!", real.reward) else tr("Done!"))
+                            val nextOpen = projectedTasks.firstOrNull { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.id != t.id }
+                            celebration = RewardCelebration(
+                                title = if (nextOpen == null) tr("Plate cleared!") else tr("Task complete!"),
+                                rewardMin = real.reward,
+                                nextSubject = nextOpen?.subject,
+                                nextTaskTitle = nextOpen?.task
+                            )
                         }
                     },
                     onReschedule = { t, toFree ->
@@ -365,15 +407,13 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
                             editRewardFor = PlannerEngine.materializeTaskIfProjected(ctx, t)
                         }
                     },
-                    onScheduleAtTime = { hm ->
-                        prefillTime = hm
-                        showAddTask = true
+                    onPlanSlot = { slot ->
+                        slotPickerTarget = slot
                     },
-                    onInspectQueue = { subj -> showQueueForSubject = subj },
-                    onDelete = { t ->
-                        if (t.id > 0L) scope.launch { PlannerEngine.deleteTask(ctx, t) }
-                        else toast(tr("Edit weekly rules in Templates"))
-                    }
+                    onStartTaskTimer = { t ->
+                        startTimerNow(t.subject, t.minutes, t.reward)
+                    },
+                    onInspectQueue = { subj -> showQueueForSubject = subj }
                 )
                 1 -> BacklogPoolTab(
                     backlog = backlogTasks,
@@ -657,9 +697,249 @@ fun CalendarScreen(store: Store, onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { showAddRule = false }) { Text(tr("Cancel")) } }
         )
     }
+
+    // ModalBottomSheet: Interactive Task-to-Slot Picker for "Open focus window"
+    slotPickerTarget?.let { slot ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val slotStartHm = PlannerLogic.formatHm(slot.startMin)
+        val slotLenMin = (slot.endMin - slot.startMin).coerceAtLeast(25)
+        val currentNowMin = Calendar.getInstance().let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
+        val isWindowActive = selectedDate == todayIso && currentNowMin in slot.startMin until slot.endMin
+
+        val plateCandidates = remember(projectedTasks, slotStartHm) {
+            projectedTasks.filter { !it.isHabitAnchor && it.status != TaskStatus.DONE && it.timeHm != slotStartHm }
+        }
+        val backlogCandidates = remember(backlogTasks) {
+            backlogTasks.filter { !it.isHabitAnchor && it.status != TaskStatus.DONE }
+        }
+
+        var customSubject by remember(slot) { mutableStateOf(existingSubjects.firstOrNull() ?: "") }
+        var customTask by remember(slot) { mutableStateOf("") }
+        var customMinutes by remember(slot) { mutableStateOf(minOf(60, slotLenMin).coerceAtLeast(15).toString()) }
+        var customReward by remember(slot) { mutableStateOf("10") }
+
+        ModalBottomSheet(
+            onDismissRequest = { slotPickerTarget = null },
+            sheetState = sheetState
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Assign Task to Window"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${slotStartHm} – ${PlannerLogic.formatHm(slot.endMin)} · " + trf("%dm available", slotLenMin),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF4ADE80),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (isWindowActive) {
+                        val quickTarget = plateCandidates.firstOrNull { it.status == TaskStatus.ACTIVE }
+                            ?: plateCandidates.firstOrNull()
+                            ?: backlogCandidates.firstOrNull()
+                        if (quickTarget != null) {
+                            Button(onClick = {
+                                scope.launch {
+                                    val assigned = PlannerEngine.assignTaskToWindow(ctx, selectedDate, quickTarget, slotStartHm)
+                                    slotPickerTarget = null
+                                    val t = assigned ?: quickTarget
+                                    startTimerNow(t.subject, t.minutes, t.reward)
+                                }
+                            }) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(tr("Start Timer Now"), maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+
+                if (plateCandidates.isNotEmpty() || backlogCandidates.isNotEmpty()) {
+                    Text(
+                        tr("Available tasks (tap to assign into this window)"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    plateCandidates.forEach { t ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    scope.launch {
+                                        PlannerEngine.assignTaskToWindow(ctx, selectedDate, t, slotStartHm)
+                                        toast(trf("Scheduled at %s", slotStartHm))
+                                        slotPickerTarget = null
+                                    }
+                                },
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(t.subject, style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Content), color = neonPrimary, fontWeight = FontWeight.Bold)
+                                    Text(t.task, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text("${t.minutes}m · +${t.reward}m", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (isWindowActive) {
+                                    IconButton(onClick = {
+                                        scope.launch {
+                                            val assigned = PlannerEngine.assignTaskToWindow(ctx, selectedDate, t, slotStartHm)
+                                            slotPickerTarget = null
+                                            val target = assigned ?: t
+                                            startTimerNow(target.subject, target.minutes, target.reward)
+                                        }
+                                    }) {
+                                        Icon(Icons.Rounded.PlayArrow, tr("Start Timer Now"), tint = Color(0xFF4ADE80))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    backlogCandidates.forEach { t ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    scope.launch {
+                                        PlannerEngine.assignTaskToWindow(ctx, selectedDate, t, slotStartHm)
+                                        toast(trf("Scheduled at %s", slotStartHm))
+                                        slotPickerTarget = null
+                                    }
+                                },
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("${t.subject} · ${tr("Backlog")}", style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Content), color = neonAccent, fontWeight = FontWeight.Bold)
+                                    Text(t.task, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text("${t.minutes}m · +${t.reward}m", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (isWindowActive) {
+                                    IconButton(onClick = {
+                                        scope.launch {
+                                            val assigned = PlannerEngine.assignTaskToWindow(ctx, selectedDate, t, slotStartHm)
+                                            slotPickerTarget = null
+                                            val target = assigned ?: t
+                                            startTimerNow(target.subject, target.minutes, target.reward)
+                                        }
+                                    }) {
+                                        Icon(Icons.Rounded.PlayArrow, tr("Start Timer Now"), tint = Color(0xFF4ADE80))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+                Text(tr("+ Add custom task for this slot"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                if (existingSubjects.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        existingSubjects.forEach { sName ->
+                            FilterChip(selected = customSubject.equals(sName, true), onClick = { customSubject = sName }, label = { Text(sName) })
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    customSubject, { customSubject = it },
+                    Modifier.fillMaxWidth(),
+                    label = { Text(tr("Subject")) },
+                    singleLine = true,
+                    textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content)
+                )
+                OutlinedTextField(
+                    customTask, { customTask = it },
+                    Modifier.fillMaxWidth(),
+                    label = { Text(tr("Task")) },
+                    singleLine = true,
+                    textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        customMinutes, { customMinutes = it.filter(Char::isDigit).take(3) },
+                        Modifier.weight(1f), label = { Text(tr("Minutes")) }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                    OutlinedTextField(
+                        customReward, { customReward = it.filter(Char::isDigit).take(3) },
+                        Modifier.weight(1f), label = { Text(tr("Reward (min)")) }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = customSubject.isNotBlank() && customTask.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val mins = (customMinutes.toIntOrNull() ?: 60).coerceIn(5, 600)
+                            val rew = (customReward.toIntOrNull() ?: 10).coerceIn(0, 600)
+                            scope.launch {
+                                PlannerEngine.addScheduledTask(
+                                    ctx = ctx,
+                                    date = selectedDate,
+                                    subject = customSubject.trim(),
+                                    task = customTask.trim(),
+                                    minutes = mins,
+                                    reward = rew,
+                                    timeHm = slotStartHm,
+                                )
+                                toast(trf("Scheduled at %s", slotStartHm))
+                                slotPickerTarget = null
+                            }
+                        }
+                    ) { Text(tr("Assign to slot"), maxLines = 1, softWrap = false) }
+                    if (isWindowActive) {
+                        OutlinedButton(
+                            enabled = customSubject.isNotBlank() && customTask.isNotBlank(),
+                            onClick = {
+                                val mins = (customMinutes.toIntOrNull() ?: 60).coerceIn(5, 600)
+                                val rew = (customReward.toIntOrNull() ?: 10).coerceIn(0, 600)
+                                val subj = customSubject.trim()
+                                scope.launch {
+                                    PlannerEngine.addScheduledTask(
+                                        ctx = ctx,
+                                        date = selectedDate,
+                                        subject = subj,
+                                        task = customTask.trim(),
+                                        minutes = mins,
+                                        reward = rew,
+                                        timeHm = slotStartHm,
+                                    )
+                                    slotPickerTarget = null
+                                    startTimerNow(subj, mins, rew)
+                                }
+                            }
+                        ) { Text(tr("Start Timer Now"), maxLines = 1, softWrap = false) }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Celebratory Reward Pop-up on task completion
+    celebration?.let { cel ->
+        val nextOpen = projectedTasks.firstOrNull { !it.isHabitAnchor && it.status != TaskStatus.DONE }
+        RewardCelebrationDialog(
+            celebration = cel,
+            store = store,
+            onNextTask = if (nextOpen != null) {
+                { startTimerNow(nextOpen.subject, nextOpen.minutes, nextOpen.reward) }
+            } else null,
+            onDismiss = { celebration = null }
+        )
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DailyPathTab(
     selectedDate: String,
@@ -670,9 +950,9 @@ private fun DailyPathTab(
     onComplete: (ScheduledTaskEntity) -> Unit,
     onReschedule: (ScheduledTaskEntity, Boolean) -> Unit,
     onEditReward: (ScheduledTaskEntity) -> Unit,
-    onScheduleAtTime: (String) -> Unit,
+    onPlanSlot: (PlannerLogic.TimelineSlot) -> Unit,
+    onStartTaskTimer: (ScheduledTaskEntity) -> Unit,
     onInspectQueue: (String) -> Unit,
-    onDelete: (ScheduledTaskEntity) -> Unit,
 ) {
     val nowMin = if (selectedDate == todayIso) {
         Calendar.getInstance().let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
@@ -685,107 +965,173 @@ private fun DailyPathTab(
         else timeline.indexOfFirst { it.startMin >= nowMin }.let { if (it == -1) timeline.size else it }
     }
 
-    // One-Task Plate per subject: show ONLY 1 active task per subject on main view; secondary items sit in queue.
+    // One-Task Plate per subject: show ONLY 1 active task per subject in a compact horizontal carousel; secondary items sit in queue.
     val openTasks = tasks.filter { !it.isHabitAnchor && it.status != TaskStatus.DONE }
     val groupedBySubject = openTasks.groupBy { it.subject }
+    var plateExpanded by remember(selectedDate) { mutableStateOf(true) }
+    val listState = rememberLazyListState()
+
+    // Auto-scroll Daily Path Timeline to "Now" when viewing Today
+    LaunchedEffect(selectedDate, nowInsertIdx) {
+        if (selectedDate == todayIso && nowInsertIdx >= 0) {
+            val targetIdx = (2 + nowInsertIdx - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(targetIdx)
+        }
+    }
 
     val neonPrimary = MaterialTheme.colorScheme.primary
     val neonSecondary = MaterialTheme.colorScheme.secondary
     val neonAccent = MaterialTheme.colorScheme.tertiary
 
     LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
-            Text(
-                if (selectedDate == todayIso) tr("Active One-Task Plate") else trf("Focus Plate for %s", selectedDate),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                tr("One active task per subject keeps cognitive load near zero. Remaining tasks wait quietly in the queue."),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        if (groupedBySubject.isEmpty()) {
-            item {
-                Card(
-                    Modifier
+        // Collapsible "Today's Plate (N)" Pill Bar + Compact Horizontal Carousel
+        item(key = "compact_plate_carousel") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    modifier = Modifier
                         .fillMaxWidth()
-                        .then(neonBoxModifier(neonAccent, cornerDp = 18.dp, glow = true, pulsing = false)),
-                    shape = RoundedCornerShape(18.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { plateExpanded = !plateExpanded },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
-                    Text(
-                        tr("No open study tasks for this day. Enjoy an open focus window or tap + to add one small task."),
-                        Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-        } else {
-            groupedBySubject.forEach { (subject, list) ->
-                val active = list.firstOrNull { it.status == TaskStatus.ACTIVE } ?: list.first()
-                val queueCount = (list.size - 1).coerceAtLeast(0)
-                item(key = "plate_${subject}_${active.id}") {
-                    Card(
-                        Modifier
-                            .fillMaxWidth()
-                            .then(neonBoxModifier(neonPrimary, cornerDp = 20.dp, glow = true, pulsing = active.status == TaskStatus.ACTIVE)),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    subject,
-                                    style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
-                                    color = neonPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (queueCount > 0) {
-                                    AssistChip(
-                                        onClick = { onInspectQueue(subject) },
-                                        label = { Text(trf("+%d in queue", queueCount), maxLines = 1, softWrap = false) }
-                                    )
-                                }
-                            }
+                        Icon(Icons.Rounded.Bolt, null, tint = neonPrimary, modifier = Modifier.size(18.dp))
+                        Text(
+                            if (selectedDate == todayIso) trf("Today's Plate (%d)", groupedBySubject.size)
+                            else trf("Focus Plate (%d)", groupedBySubject.size),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            if (plateExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (plateExpanded) {
+                    if (groupedBySubject.isEmpty()) {
+                        Card(
+                            Modifier
+                                .fillMaxWidth()
+                                .then(neonBoxModifier(neonAccent, cornerDp = 16.dp, glow = false)),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
                             Text(
-                                active.task,
-                                style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
-                                fontWeight = FontWeight.Bold
+                                tr("No open study tasks for this day. Tap + or an open window below."),
+                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                AssistChip(
-                                    onClick = { onComplete(active) },
-                                    leadingIcon = { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) },
-                                    label = { Text(tr("Done"), maxLines = 1, softWrap = false) }
-                                )
-                                AssistChip(
-                                    onClick = { onEditReward(active) },
-                                    leadingIcon = { Icon(Icons.Rounded.Bolt, null, Modifier.size(16.dp)) },
-                                    label = { Text("${active.minutes}m · +${active.reward}m", maxLines = 1, softWrap = false) }
-                                )
-                                AssistChip(
-                                    onClick = { onReschedule(active, false) },
-                                    leadingIcon = { Icon(Icons.Rounded.FastForward, null, Modifier.size(16.dp)) },
-                                    label = { Text(tr("Tomorrow"), maxLines = 1, softWrap = false) }
-                                )
-                                AssistChip(
-                                    onClick = { onReschedule(active, true) },
-                                    leadingIcon = { Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(16.dp)) },
-                                    label = { Text(tr("Next free"), maxLines = 1, softWrap = false) }
-                                )
-                                if (active.id > 0L) {
-                                    IconButton(onClick = { onDelete(active) }, Modifier.size(36.dp)) {
-                                        Icon(Icons.Default.Delete, tr("Delete"), Modifier.size(18.dp))
+                        }
+                    } else {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(vertical = 2.dp)
+                        ) {
+                            groupedBySubject.forEach { (subject, list) ->
+                                val active = list.firstOrNull { it.status == TaskStatus.ACTIVE } ?: list.first()
+                                val queueCount = (list.size - 1).coerceAtLeast(0)
+                                item(key = "plate_${subject}_${active.id}") {
+                                    Card(
+                                        Modifier
+                                            .width(248.dp)
+                                            .then(neonBoxModifier(neonPrimary, cornerDp = 18.dp, glow = true, pulsing = active.status == TaskStatus.ACTIVE)),
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    ) {
+                                        Column(
+                                            Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = neonPrimary.copy(alpha = 0.16f)
+                                                ) {
+                                                    Text(
+                                                        subject,
+                                                        Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                        style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Content),
+                                                        color = neonPrimary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Spacer(Modifier.weight(1f))
+                                                if (queueCount > 0) {
+                                                    Surface(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable { onInspectQueue(subject) },
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                                    ) {
+                                                        Text(
+                                                            "+$queueCount",
+                                                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                active.task,
+                                                style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content),
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.height(40.dp)
+                                            )
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Surface(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable { onEditReward(active) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                                ) {
+                                                    Text(
+                                                        "${active.minutes}m · +${active.reward}m",
+                                                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                                Spacer(Modifier.weight(1f))
+                                                if (selectedDate == todayIso) {
+                                                    IconButton(onClick = { onStartTaskTimer(active) }, Modifier.size(30.dp)) {
+                                                        Icon(Icons.Rounded.PlayArrow, tr("Start Timer Now"), tint = neonAccent, modifier = Modifier.size(18.dp))
+                                                    }
+                                                }
+                                                IconButton(onClick = { onReschedule(active, false) }, Modifier.size(30.dp)) {
+                                                    Icon(Icons.Rounded.FastForward, tr("Next"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                                }
+                                                IconButton(onClick = { onComplete(active) }, Modifier.size(30.dp)) {
+                                                    Icon(Icons.Default.Check, tr("Done"), tint = neonPrimary, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -795,8 +1141,7 @@ private fun DailyPathTab(
             }
         }
 
-        item {
-            Spacer(Modifier.height(4.dp))
+        item(key = "timeline_header") {
             Text(tr("Daily Path Timeline"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
 
@@ -866,7 +1211,7 @@ private fun DailyPathTab(
                             .clip(RoundedCornerShape(14.dp))
                             .background(slotColor.copy(alpha = if (isOpen) 0.08f else 0.14f))
                             .let { m ->
-                                if (isOpen) m.clickable { onScheduleAtTime(PlannerLogic.formatHm(slot.startMin)) }
+                                if (isOpen) m.clickable { onPlanSlot(slot) }
                                 else m
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -914,20 +1259,48 @@ private fun DailyPathTab(
 @Composable
 private fun NowTimelineMarker(nowMin: Int, color: Color) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             PlannerLogic.formatHm(nowMin),
             Modifier.width(56.dp),
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = color
         )
-        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-        HorizontalDivider(Modifier.weight(1f), thickness = 1.5.dp, color = color.copy(alpha = 0.7f))
-        Text(tr("Now"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = color, maxLines = 1, softWrap = false)
+        Box(
+            Modifier
+                .size(12.dp)
+                .then(neonBoxModifier(color, cornerDp = 6.dp, glow = true, pulsing = true))
+                .clip(CircleShape)
+                .background(color)
+        )
+        Box(
+            Modifier
+                .weight(1f)
+                .height(3.dp)
+                .then(neonBoxModifier(color, cornerDp = 2.dp, glow = true, pulsing = false))
+                .clip(RoundedCornerShape(2.dp))
+                .background(color)
+        )
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = color.copy(alpha = 0.18f)
+        ) {
+            Text(
+                tr("Now"),
+                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = color,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 

@@ -69,6 +69,7 @@ fun TimerScreen(store: Store, card: FocusCard, onExit: () -> Unit) {
     var endAt by remember { mutableLongStateOf(if (store.activeCardId == card.id) store.activeEnd else 0L) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var done by remember { mutableStateOf(false) }
+    var celebration by remember { mutableStateOf<RewardCelebration?>(null) }
 
     LaunchedEffect(endAt) {
         while (endAt > 0L && !done) {
@@ -77,6 +78,12 @@ fun TimerScreen(store: Store, card: FocusCard, onExit: () -> Unit) {
                 done = true
                 store.stopActive()
                 syncTimerOutputs()
+                celebration = RewardCelebration(
+                    title = tr("Session complete!"),
+                    rewardMin = if (card.type == com.barq.focus.data.CardType.STUDY) card.reward else 0,
+                    nextSubject = card.title,
+                    nextTaskTitle = null
+                )
             }
             delay(500)
         }
@@ -130,5 +137,14 @@ fun TimerScreen(store: Store, card: FocusCard, onExit: () -> Unit) {
                 Button(onClick = onExit) { Text(tr("Back")) }
             }
         }
+    }
+
+    celebration?.let { cel ->
+        RewardCelebrationDialog(
+            celebration = cel,
+            store = store,
+            onNextTask = { onExit() },
+            onDismiss = { celebration = null }
+        )
     }
 }

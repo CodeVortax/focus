@@ -93,7 +93,7 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
                                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(onClick = { blocks = blocks.filter { it.id != b.id }; store.saveBlocks(blocks) }) {
+                        IconButton(onClick = { blocks = blocks.filter { it.id != b.id }; store.saveBlocks(blocks); com.barq.focus.service.PreEventNudger.rescheduleAsync(ctx) }) {
                             Icon(Icons.Default.Delete, "Delete")
                         }
                     }
@@ -155,6 +155,7 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
                         if (lock) allowed else emptySet(), daysMask = daysMask
                     )
                     store.saveBlocks(blocks)
+                    com.barq.focus.service.PreEventNudger.rescheduleAsync(ctx)
                     showAdd = false
                 }) { Text(tr("Add")) }
             },

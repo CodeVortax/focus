@@ -277,6 +277,7 @@ object Reminders {
         tickEvents(c)
         rescheduleEvents(c)
         rescheduleNudge(c)
+        PreEventNudger.rescheduleAsync(c)
     }
 }
 
@@ -288,6 +289,13 @@ class ReminderReceiver : BroadcastReceiver() {
                 Reminders.ACTION_NUDGE -> { Reminders.checkNudge(c, Store(c)); Reminders.rescheduleNudge(c) }
                 Reminders.ACTION_DONE -> Reminders.markDone(c, i.getLongExtra(Reminders.EXTRA_ID, 0L))
                 Reminders.ACTION_SNOOZE -> Reminders.snooze(c, i.getLongExtra(Reminders.EXTRA_ID, 0L))
+                PreEventNudger.ACTION_PRE_EVENT -> PreEventNudger.onAlarmFired(c)
+                PreEventNudger.ACTION_PRE_SNOOZE -> PreEventNudger.snooze10m(
+                    c,
+                    i.getStringExtra(PreEventNudger.EXTRA_DATE) ?: "",
+                    i.getStringExtra(PreEventNudger.EXTRA_KEY) ?: "",
+                    i.getIntExtra(PreEventNudger.EXTRA_NOTIF_ID, 0)
+                )
             }
         } catch (_: Exception) {}
     }
