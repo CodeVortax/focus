@@ -1,0 +1,6 @@
+- New Now screen: the block you are in right now, in its own colour, with the time left and what is next
+- Low-energy mode on the Now screen: "Just start. Two minutes is enough."
+- Colours follow the block's name: courses, study, screen-free, phone time, other activity, sleep
+- Now button on Home
+- Arabic, Russian, German and French for the new screen
+- Docs: why Focus is taking another turn (built for ADHD) and what comes next

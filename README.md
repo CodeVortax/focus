@@ -43,6 +43,14 @@ You split your day into subjects with a **One-Task Plate**, background task queu
 
 Everything runs on your phone. There is no account, no server, and the manifest declares no internet permission.
 
+## A new direction: Focus for ADHD
+
+Focus was first built as a reward system: finish your work, then spend what you earned. It was designed from the outside, around what people say helps with studying and phone habits.
+
+The author has since been told, by a therapist, that they have an ADHD pattern, and that explains why the app did not help as much as it should have. Rewards, streaks and strict gates assume motivation that is simply not there on a low-energy day, and they can add shame when a day goes wrong. So Focus is taking another turn: **from "earn it" to "just show me what to do now".**
+
+The first step is the **Now** screen: one calm, full-colour screen with the block you are in, the time left and what comes next, plus a **Low-energy mode** that shrinks the task to "two minutes is enough". More steps are planned (a gentler first run, softer defaults, a colour-coded 7-day timetable you can export). See [Now screen](docs/guides/now-screen.md) and [the ADHD direction](docs/ideas/adhd-direction.md).
+
 ## Features
 
 ### Study, planning and rewards
@@ -189,6 +197,8 @@ docs/        Architecture and guides (start at docs/README.md)
 | Building | [docs/guides/building.md](docs/guides/building.md) |
 | Look & theme (Neon OLED + JSON) | [docs/guides/themes.md](docs/guides/themes.md) |
 | Study launcher | [docs/guides/study-launcher.md](docs/guides/study-launcher.md) |
+| Now screen (low-energy timetable) | [docs/guides/now-screen.md](docs/guides/now-screen.md) |
+| The ADHD direction | [docs/ideas/adhd-direction.md](docs/ideas/adhd-direction.md) |
 | Badges and XP | [docs/guides/badges.md](docs/guides/badges.md) |
 | Projects and the piggy bank | [docs/guides/projects-and-piggy.md](docs/guides/projects-and-piggy.md) |
 | Widgets | [docs/guides/widgets.md](docs/guides/widgets.md) |

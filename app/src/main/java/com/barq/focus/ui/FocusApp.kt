@@ -31,7 +31,13 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -196,6 +202,7 @@ fun FocusApp() {
                         "trophies" -> TrophiesScreen(store, back)
                         "log" -> LogScreen(db, back)
                         "schedule" -> ScheduleScreen(store, back)
+                        "now" -> NowScreen(store, back, onOpenBlocks = { push("schedule") })
                         "calendar" -> CalendarScreen(store, back, onOpenSubject = { open(it) })
                         "events" -> EventsScreen(back)
                         "launcher" -> LauncherScreen(store, back)
@@ -206,6 +213,12 @@ fun FocusApp() {
                     }
                 }
             }
+        }
+        if (stack.last().name == "home") {
+            ExtendedFloatingActionButton(
+                onClick = { push("now") },
+                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)
+            ) { Text(tr("Now")) }
         }
         val nudgeTick = Shared.preNudgeTick
         val activeNudge = remember(nudgeTick) { Shared.activePreNudge }

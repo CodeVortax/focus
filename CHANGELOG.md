@@ -2,6 +2,21 @@
 
 Versions follow `versionName` in `app/build.gradle.kts`. All releases are betas.
 
+## 0.37.0-beta (version code 56)
+
+Focus is taking another turn: it is being reshaped for ADHD. The author was told by a therapist that they have an ADHD pattern, which explains why a reward-and-gate app, built around what other people say works, did not help much. See [The ADHD direction](docs/ideas/adhd-direction.md).
+
+### Added
+- **Now screen** (`NowScreen`, `NowLogic`): one calm screen with the Not-free block you are in right now, in a full-screen colour, the minutes left (correct across midnight) and the next block today. Opened from a new **Now** button on Home, or with `go = "now"`. No new setup: it reads the blocks you already have. See [Now screen](docs/guides/now-screen.md).
+- **Low-energy mode** on the Now screen: a switch that adds "Just start. Two minutes is enough. You are allowed to stop after that."
+- **Block colours by name**: sleep (indigo), screen-free (teal), courses (blue), study (green), other activity (purple), free time for the phone (orange), anything else (grey). English and Arabic words are recognised.
+- **Translations** for the new strings in Arabic, Russian, German and French.
+- **Docs**: a new section in the README (English and Arabic) explaining the new direction, a Now screen guide, and `docs/ideas/adhd-direction.md` with the design rules and what is planned next (7-day colour PDF timetable, choosing a block's kind from a list, soft defaults, a shorter first run).
+- `NowLogicTest` (unit tests for the Now screen logic).
+
+### Release
+- Release notes for the CI release are in `fastlane/metadata/android/en-US/changelogs/56.txt`. The version in `app/build.gradle.kts` is left at `0.36.0-beta` (code 55) on purpose: **Signed Release & Auto Bump** raises it to `0.37.0-beta` (code 56) when this lands on `main`, and picks up `56.txt` as the release notes.
+
 ## 0.33.0-beta (version code 52)
 
 ### Added

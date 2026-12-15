@@ -1456,6 +1456,14 @@
     "watched": "просмотрено",
     "work-day streak": "серия рабочих дней",
     "x%s  ·  +%s min if done now  ·  %s": "x%s  ·  +%s мин, если выполнить сейчас  ·  %s",
-    "⚡ 5m": "⚡ 5м"
+    "⚡ 5m": "⚡ 5м",
+    "Right now": "Прямо сейчас",
+    "%s to %s  ·  %d min left": "%s – %s  ·  осталось %d мин",
+    "Next: %s at %s": "Дальше: %s в %s",
+    "Low-energy mode": "Режим низкой энергии",
+    "Just start. Two minutes is enough. You are allowed to stop after that.": "Просто начни. Двух минут достаточно. После этого можно остановиться.",
+    "Nothing is scheduled right now. Rest, or pick one small thing.": "Сейчас ничего не запланировано. Отдохни или выбери одно маленькое дело.",
+    "No blocks yet": "Блоков пока нет",
+    "Add my blocks": "Добавить мои блоки"
   }
 }
