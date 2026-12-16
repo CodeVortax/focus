@@ -1,8 +1,10 @@
 package com.barq.companion.compose
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -32,30 +34,33 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.barq.companion.core.Animal
+import com.barq.companion.core.CompanionMode
 import com.barq.companion.core.CompanionState
 import com.barq.companion.core.Eyes
 import com.barq.companion.core.Mood
-import com.barq.companion.core.Pose
 import com.barq.companion.core.Poses
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
- * Calm, vector-drawn companion pet that reads [CompanionState] and [Pose].
- * No external image assets required; tapping it invokes [onTap].
+ * Calm, articulated vector-drawn companion pet that reads [CompanionState] and [Pose].
+ * Each animal has animated body, paws/wings/gills, tail wag, ear twitches, and mood props.
  */
 @Composable
 fun CompanionPet(
     state: CompanionState,
     modifier: Modifier = Modifier,
-    size: Dp = 88.dp,
+    size: Dp = 96.dp,
     onTap: (() -> Unit)? = null,
 ) {
     val pose = remember(state.mood, state.mode) { Poses.of(state.mood, state.mode) }
-    val infinite = rememberInfiniteTransition(label = "companion_idle")
+    val lowStim = state.mode == CompanionMode.LOW_STIM
+    val infinite = rememberInfiniteTransition(label = "companion_life")
 
     val breath by infinite.animateFloat(
-        initialValue = 0.97f,
-        targetValue = 1.03f,
+        initialValue = 0.96f,
+        targetValue = 1.04f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = pose.breathPeriodMs / 2, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
@@ -63,14 +68,39 @@ fun CompanionPet(
         label = "breath",
     )
 
+    // Continuous 0..2*PI phase for smooth tail sways, ear twitches, wing flutters, and floating cues.
+    val lifePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = when {
+                    lowStim -> 7_000
+                    state.mood == Mood.HAPPY || state.mood == Mood.CELEBRATING -> 1_100
+                    state.mood == Mood.SLEEPING -> 4_500
+                    else -> 2_600
+                },
+                easing = LinearEasing,
+            ),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "lifePhase",
+    )
+
     val bounceOffset by infinite.animateFloat(
         initialValue = 0f,
-        targetValue = if (pose.bounce) -0.08f else 0f,
+        targetValue = if (pose.bounce) -0.09f else 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 340, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "bounce",
+    )
+
+    val stretchFactor by animateFloatAsState(
+        targetValue = if (state.mood == Mood.STRETCHING && !lowStim) 1f else 0f,
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "stretch",
     )
 
     var blinking by remember { mutableStateOf(false) }
@@ -111,129 +141,296 @@ fun CompanionPet(
     ) {
         val w = this.size.width
         val h = this.size.height
-        val cx = w / 2f
-        val cy = h * 0.54f + h * bounceOffset
-        val r = minOf(w, h) * 0.34f * breath
+        val cx = w * 0.5f
+        val groundY = h * 0.88f
+        val r = minOf(w, h) * 0.25f
+        val sway = if (lowStim) 0f else sin(lifePhase)
+        val bodyCenterY = groundY - r * 0.65f + h * bounceOffset
+        val headCenterY = bodyCenterY - r * (0.85f - 0.16f * stretchFactor) + (breath - 1f) * r * 0.5f
 
-        rotate(degrees = pose.headTiltDeg, pivot = Offset(cx, cy)) {
-            drawAnimalBody(state.animal, state.mood, cx, cy, r)
-            drawEyes(state.animal, effectiveEyes, cx, cy, r)
-            drawMouthAndCheeks(state.animal, effectiveEyes, cx, cy, r)
+        // Soft ground shadow so the pet feels anchored
+        drawOval(
+            color = Color.Black.copy(alpha = 0.12f),
+            topLeft = Offset(cx - r * 1.15f, groundY - r * 0.14f),
+            size = Size(r * 2.3f, r * 0.28f),
+        )
+
+        // Tail / back appendages move behind the body
+        drawBackAppendage(state.animal, state.mood, cx, bodyCenterY, r, sway, stretchFactor)
+
+        // Articulated body + paws
+        drawSeatedBody(state.animal, state.mood, cx, bodyCenterY, r, breath, sway, stretchFactor, lowStim)
+
+        // Head + ears + face with gentle head tilt & ear twitch
+        val headTilt = pose.headTiltDeg + if (lowStim) 0f else sway * 2.2f
+        rotate(degrees = headTilt, pivot = Offset(cx, headCenterY)) {
+            drawHeadAndEars(state.animal, state.mood, cx, headCenterY, r * breath, sway, lowStim)
+            drawEyes(state.animal, effectiveEyes, cx, headCenterY, r * breath)
+            drawMouthAndCheeks(state.animal, effectiveEyes, cx, headCenterY, r * breath, sway)
         }
 
+        // Mood props & particles: study notebook when WORKING, Zzz when SLEEPING, hearts/sparkles when HAPPY/CELEBRATING
+        if (state.mood == Mood.WORKING) {
+            drawStudyBook(cx - r * 1.15f, groundY - r * 0.22f, r * 0.55f)
+        }
+        if (state.mood == Mood.SLEEPING && !lowStim) {
+            drawSleepZzz(cx + r * 0.95f, headCenterY - r * 0.9f, r, sway)
+        }
         if (pose.sparkles) {
-            drawSparkles(cx, cy, r, Color(state.animal.accentHex))
+            drawHeartsAndSparkles(cx, headCenterY, r, Color(state.animal.accentHex), sway)
         }
     }
 }
 
-private fun DrawScope.drawAnimalBody(
+private fun DrawScope.drawBackAppendage(
+    animal: Animal,
+    mood: Mood,
+    cx: Float,
+    by: Float,
+    r: Float,
+    sway: Float,
+    stretch: Float,
+) {
+    val primary = Color(animal.primaryHex)
+    val accent = Color(animal.accentHex)
+    val tailWag = when (mood) {
+        Mood.HAPPY, Mood.CELEBRATING -> sway * 22f
+        Mood.SLEEPING -> sway * 3f
+        else -> sway * 11f
+    }
+
+    when (animal) {
+        Animal.CAT -> {
+            rotate(degrees = tailWag, pivot = Offset(cx + r * 0.65f, by + r * 0.2f)) {
+                val tailPath = Path().apply {
+                    moveTo(cx + r * 0.65f, by + r * 0.2f)
+                    cubicTo(
+                        cx + r * 1.45f, by + r * 0.1f,
+                        cx + r * 1.5f, by - r * 0.85f,
+                        cx + r * 1.05f, by - r * 0.95f,
+                    )
+                }
+                drawPath(
+                    path = tailPath,
+                    color = primary,
+                    style = Stroke(width = r * 0.26f, cap = StrokeCap.Round),
+                )
+                drawCircle(color = accent.copy(alpha = 0.7f), radius = r * 0.11f, center = Offset(cx + r * 1.05f, by - r * 0.95f))
+            }
+        }
+
+        Animal.FOX -> {
+            rotate(degrees = tailWag, pivot = Offset(cx + r * 0.65f, by + r * 0.22f)) {
+                drawOval(
+                    color = primary,
+                    topLeft = Offset(cx + r * 0.48f, by - r * 0.3f),
+                    size = Size(r * 1.15f, r * 0.7f),
+                )
+                drawCircle(color = accent, radius = r * 0.24f, center = Offset(cx + r * 1.48f, by + r * 0.05f))
+            }
+        }
+
+        Animal.AXOLOTL -> {
+            rotate(degrees = tailWag * 0.8f, pivot = Offset(cx + r * 0.7f, by + r * 0.15f)) {
+                drawOval(
+                    color = accent.copy(alpha = 0.7f),
+                    topLeft = Offset(cx + r * 0.6f, by - r * 0.15f),
+                    size = Size(r * 0.95f, r * 0.45f),
+                )
+            }
+        }
+
+        Animal.FROG -> {
+            // Cozy lily-pad under the frog
+            drawOval(
+                color = Color(0xFF52B788).copy(alpha = 0.45f),
+                topLeft = Offset(cx - r * 1.45f, by + r * 0.25f),
+                size = Size(r * 2.9f, r * 0.55f),
+            )
+        }
+
+        Animal.OWL -> {
+            // Subtle perch branch
+            drawLine(
+                color = Color(0xFF8D6E63),
+                start = Offset(cx - r * 1.35f, by + r * 0.58f),
+                end = Offset(cx + r * 1.35f, by + r * 0.58f),
+                strokeWidth = r * 0.14f,
+                cap = StrokeCap.Round,
+            )
+        }
+
+        Animal.CAPYBARA -> {
+            // Subtle warm pebble/grass tuft
+            drawOval(
+                color = Color(0xFF95D5B2).copy(alpha = 0.35f),
+                topLeft = Offset(cx - r * 1.35f, by + r * 0.32f),
+                size = Size(r * 2.7f, r * 0.42f),
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawSeatedBody(
+    animal: Animal,
+    mood: Mood,
+    cx: Float,
+    by: Float,
+    r: Float,
+    breath: Float,
+    sway: Float,
+    stretch: Float,
+    lowStim: Boolean,
+) {
+    val primary = Color(animal.primaryHex)
+    val accent = Color(animal.accentHex)
+    val bodyW = r * (1.75f + 0.35f * stretch) * breath
+    val bodyH = r * (1.35f - 0.22f * stretch) * breath
+
+    // Main seated torso
+    drawOval(
+        color = primary,
+        topLeft = Offset(cx - bodyW / 2f, by - bodyH / 2f),
+        size = Size(bodyW, bodyH),
+    )
+
+    // Chest / belly patch
+    drawOval(
+        color = accent.copy(alpha = 0.65f),
+        topLeft = Offset(cx - bodyW * 0.28f, by - bodyH * 0.22f),
+        size = Size(bodyW * 0.56f, bodyH * 0.65f),
+    )
+
+    when (animal) {
+        Animal.OWL -> {
+            // Animated flapping wings!
+            val flap = when {
+                lowStim -> 0f
+                mood == Mood.HAPPY || mood == Mood.CELEBRATING -> -26f + sway * 18f
+                mood == Mood.STRETCHING -> -34f
+                else -> sway * 4f
+            }
+            rotate(degrees = flap, pivot = Offset(cx - bodyW * 0.42f, by - bodyH * 0.2f)) {
+                drawOval(
+                    color = primary.copy(alpha = 0.9f),
+                    topLeft = Offset(cx - bodyW * 0.62f, by - bodyH * 0.22f),
+                    size = Size(r * 0.45f, r * 0.85f),
+                )
+            }
+            rotate(degrees = -flap, pivot = Offset(cx + bodyW * 0.42f, by - bodyH * 0.2f)) {
+                drawOval(
+                    color = primary.copy(alpha = 0.9f),
+                    topLeft = Offset(cx + bodyW * 0.17f, by - bodyH * 0.22f),
+                    size = Size(r * 0.45f, r * 0.85f),
+                )
+            }
+        }
+
+        else -> {
+            // Front paws: knead/wave when happy, stretch forward when stretching, rest calmly otherwise
+            val pawWave = if (!lowStim && (mood == Mood.HAPPY || mood == Mood.CELEBRATING)) sway * r * 0.14f else 0f
+            val pawOut = stretch * r * 0.45f
+            val pawColor = if (animal == Animal.FOX) accent else primary
+            drawOval(
+                color = pawColor,
+                topLeft = Offset(cx - r * 0.58f - pawOut, by + bodyH * 0.28f - pawWave),
+                size = Size(r * 0.38f + pawOut * 0.4f, r * 0.26f),
+            )
+            drawOval(
+                color = pawColor,
+                topLeft = Offset(cx + r * 0.2f + pawOut * 0.6f, by + bodyH * 0.28f + pawWave),
+                size = Size(r * 0.38f + pawOut * 0.4f, r * 0.26f),
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawHeadAndEars(
     animal: Animal,
     mood: Mood,
     cx: Float,
     cy: Float,
     r: Float,
+    sway: Float,
+    lowStim: Boolean,
 ) {
     val primary = Color(animal.primaryHex)
     val accent = Color(animal.accentHex)
     val darkInk = Color(0xFF2B2D42)
+    val earTwitch = if (lowStim) 0f else sway * 5f
 
     when (animal) {
         Animal.CAT -> {
-            // Tail
-            drawArc(
-                color = primary,
-                startAngle = -20f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = Offset(cx + r * 0.45f, cy - r * 0.1f),
-                size = Size(r * 0.9f, r * 0.9f),
-                style = Stroke(width = r * 0.22f, cap = StrokeCap.Round),
-            )
-            // Ears
-            drawTriangleEar(cx - r * 0.55f, cy - r * 0.55f, cx - r * 0.85f, cy - r * 1.18f, cx - r * 0.18f, cy - r * 0.86f, primary)
-            drawTriangleEar(cx + r * 0.55f, cy - r * 0.55f, cx + r * 0.85f, cy - r * 1.18f, cx + r * 0.18f, cy - r * 0.86f, primary)
-            drawTriangleEar(cx - r * 0.52f, cy - r * 0.65f, cx - r * 0.74f, cy - r * 1.04f, cx - r * 0.28f, cy - r * 0.84f, accent.copy(alpha = 0.75f))
-            drawTriangleEar(cx + r * 0.52f, cy - r * 0.65f, cx + r * 0.74f, cy - r * 1.04f, cx + r * 0.28f, cy - r * 0.84f, accent.copy(alpha = 0.75f))
-            // Round body/head
-            drawOval(color = primary, topLeft = Offset(cx - r, cy - r * 0.9f), size = Size(r * 2f, r * 1.85f))
+            rotate(degrees = earTwitch, pivot = Offset(cx - r * 0.45f, cy - r * 0.55f)) {
+                drawTriangleEar(cx - r * 0.58f, cy - r * 0.45f, cx - r * 0.88f, cy - r * 1.15f, cx - r * 0.16f, cy - r * 0.78f, primary)
+                drawTriangleEar(cx - r * 0.54f, cy - r * 0.55f, cx - r * 0.76f, cy - r * 1.0f, cx - r * 0.26f, cy - r * 0.76f, accent.copy(alpha = 0.75f))
+            }
+            rotate(degrees = -earTwitch, pivot = Offset(cx + r * 0.45f, cy - r * 0.55f)) {
+                drawTriangleEar(cx + r * 0.58f, cy - r * 0.45f, cx + r * 0.88f, cy - r * 1.15f, cx + r * 0.16f, cy - r * 0.78f, primary)
+                drawTriangleEar(cx + r * 0.54f, cy - r * 0.55f, cx + r * 0.76f, cy - r * 1.0f, cx + r * 0.26f, cy - r * 0.76f, accent.copy(alpha = 0.75f))
+            }
+            drawOval(color = primary, topLeft = Offset(cx - r * 0.94f, cy - r * 0.82f), size = Size(r * 1.88f, r * 1.6f))
             // Whiskers
-            val wStroke = Stroke(width = r * 0.05f, cap = StrokeCap.Round)
-            drawLine(darkInk.copy(alpha = 0.45f), Offset(cx - r * 0.65f, cy + r * 0.08f), Offset(cx - r * 1.12f, cy + r * 0.02f), strokeWidth = wStroke.width)
-            drawLine(darkInk.copy(alpha = 0.45f), Offset(cx - r * 0.65f, cy + r * 0.2f), Offset(cx - r * 1.1f, cy + r * 0.24f), strokeWidth = wStroke.width)
-            drawLine(darkInk.copy(alpha = 0.45f), Offset(cx + r * 0.65f, cy + r * 0.08f), Offset(cx + r * 1.12f, cy + r * 0.02f), strokeWidth = wStroke.width)
-            drawLine(darkInk.copy(alpha = 0.45f), Offset(cx + r * 0.65f, cy + r * 0.2f), Offset(cx + r * 1.1f, cy + r * 0.24f), strokeWidth = wStroke.width)
+            val wStroke = r * 0.045f
+            drawLine(darkInk.copy(alpha = 0.45f), Offset(cx - r * 0.6f, cy + r * 0.05f), Offset(cx - r * 1.08f, cy - r * 0.02f), strokeWidth = wStroke, cap = StrokeCap.Round)
+            drawLine(darkInk.copy(alpha = 0.45f), Offset(cx - r * 0.6f, cy + r * 0.16f), Offset(cx - r * 1.06f, cy + r * 0.2f), strokeWidth = wStroke, cap = StrokeCap.Round)
+            drawLine(darkInk.copy(alpha = 0.45f), Offset(cx + r * 0.6f, cy + r * 0.05f), Offset(cx + r * 1.08f, cy - r * 0.02f), strokeWidth = wStroke, cap = StrokeCap.Round)
+            drawLine(darkInk.copy(alpha = 0.45f), Offset(cx + r * 0.6f, cy + r * 0.16f), Offset(cx + r * 1.06f, cy + r * 0.2f), strokeWidth = wStroke, cap = StrokeCap.Round)
         }
 
         Animal.FOX -> {
-            // Bushy tail
-            drawOval(color = primary, topLeft = Offset(cx + r * 0.4f, cy + r * 0.05f), size = Size(r * 0.95f, r * 0.62f))
-            drawCircle(color = accent, radius = r * 0.22f, center = Offset(cx + r * 1.18f, cy + r * 0.32f))
-            // Tall ears
-            drawTriangleEar(cx - r * 0.6f, cy - r * 0.5f, cx - r * 0.85f, cy - r * 1.3f, cx - r * 0.15f, cy - r * 0.88f, primary)
-            drawTriangleEar(cx + r * 0.6f, cy - r * 0.5f, cx + r * 0.85f, cy - r * 1.3f, cx + r * 0.15f, cy - r * 0.88f, primary)
-            drawTriangleEar(cx - r * 0.54f, cy - r * 0.65f, cx - r * 0.76f, cy - r * 1.14f, cx - r * 0.26f, cy - r * 0.85f, darkInk.copy(alpha = 0.7f))
-            drawTriangleEar(cx + r * 0.54f, cy - r * 0.65f, cx + r * 0.76f, cy - r * 1.14f, cx + r * 0.26f, cy - r * 0.85f, darkInk.copy(alpha = 0.7f))
-            // Head + cream lower cheeks
-            drawOval(color = primary, topLeft = Offset(cx - r, cy - r * 0.88f), size = Size(r * 2f, r * 1.8f))
-            drawOval(color = accent, topLeft = Offset(cx - r * 0.78f, cy + r * 0.02f), size = Size(r * 1.56f, r * 0.86f))
+            rotate(degrees = earTwitch, pivot = Offset(cx - r * 0.45f, cy - r * 0.55f)) {
+                drawTriangleEar(cx - r * 0.62f, cy - r * 0.42f, cx - r * 0.9f, cy - r * 1.24f, cx - r * 0.15f, cy - r * 0.8f, primary)
+                drawTriangleEar(cx - r * 0.56f, cy - r * 0.56f, cx - r * 0.78f, cy - r * 1.08f, cx - r * 0.25f, cy - r * 0.78f, darkInk.copy(alpha = 0.75f))
+            }
+            rotate(degrees = -earTwitch, pivot = Offset(cx + r * 0.45f, cy - r * 0.55f)) {
+                drawTriangleEar(cx + r * 0.62f, cy - r * 0.42f, cx + r * 0.9f, cy - r * 1.24f, cx + r * 0.15f, cy - r * 0.8f, primary)
+                drawTriangleEar(cx + r * 0.56f, cy - r * 0.56f, cx + r * 0.78f, cy - r * 1.08f, cx + r * 0.25f, cy - r * 0.78f, darkInk.copy(alpha = 0.75f))
+            }
+            drawOval(color = primary, topLeft = Offset(cx - r * 0.94f, cy - r * 0.8f), size = Size(r * 1.88f, r * 1.58f))
+            drawOval(color = accent, topLeft = Offset(cx - r * 0.74f, cy - r * 0.02f), size = Size(r * 1.48f, r * 0.78f))
         }
 
         Animal.CAPYBARA -> {
-            // Tiny side ears
-            drawCircle(color = primary, radius = r * 0.22f, center = Offset(cx - r * 0.72f, cy - r * 0.72f))
-            drawCircle(color = primary, radius = r * 0.22f, center = Offset(cx + r * 0.72f, cy - r * 0.72f))
-            // Loaf body
+            drawCircle(color = primary, radius = r * 0.2f, center = Offset(cx - r * 0.68f, cy - r * 0.64f + earTwitch * 0.4f))
+            drawCircle(color = primary, radius = r * 0.2f, center = Offset(cx + r * 0.68f, cy - r * 0.64f - earTwitch * 0.4f))
             drawRoundRect(
                 color = primary,
-                topLeft = Offset(cx - r * 1.05f, cy - r * 0.8f),
-                size = Size(r * 2.1f, r * 1.7f),
-                cornerRadius = CornerRadius(r * 0.78f, r * 0.78f),
+                topLeft = Offset(cx - r * 0.98f, cy - r * 0.74f),
+                size = Size(r * 1.96f, r * 1.48f),
+                cornerRadius = CornerRadius(r * 0.72f, r * 0.72f),
             )
-            // Snout patch
-            drawOval(color = accent.copy(alpha = 0.55f), topLeft = Offset(cx - r * 0.45f, cy - r * 0.05f), size = Size(r * 0.9f, r * 0.6f))
-            // Little citrus on head when happy or celebrating!
+            drawOval(color = accent.copy(alpha = 0.55f), topLeft = Offset(cx - r * 0.44f, cy - r * 0.04f), size = Size(r * 0.88f, r * 0.56f))
             if (mood == Mood.HAPPY || mood == Mood.CELEBRATING) {
-                drawCircle(color = Color(0xFFF77F00), radius = r * 0.24f, center = Offset(cx, cy - r * 0.98f))
-                drawCircle(color = Color(0xFF52B788), radius = r * 0.08f, center = Offset(cx + r * 0.1f, cy - r * 1.2f))
+                val citrusBob = if (lowStim) 0f else sway * r * 0.05f
+                drawCircle(color = Color(0xFFF77F00), radius = r * 0.22f, center = Offset(cx, cy - r * 0.9f + citrusBob))
+                drawCircle(color = Color(0xFF52B788), radius = r * 0.07f, center = Offset(cx + r * 0.09f, cy - r * 1.1f + citrusBob))
             }
         }
 
         Animal.OWL -> {
-            // Ear tufts
-            drawTriangleEar(cx - r * 0.65f, cy - r * 0.62f, cx - r * 0.9f, cy - r * 1.12f, cx - r * 0.3f, cy - r * 0.84f, primary)
-            drawTriangleEar(cx + r * 0.65f, cy - r * 0.62f, cx + r * 0.9f, cy - r * 1.12f, cx + r * 0.3f, cy - r * 0.84f, primary)
-            // Body
-            drawOval(color = primary, topLeft = Offset(cx - r * 0.95f, cy - r * 0.9f), size = Size(r * 1.9f, r * 1.85f))
-            // Belly
-            drawOval(color = accent, topLeft = Offset(cx - r * 0.62f, cy + r * 0.05f), size = Size(r * 1.24f, r * 0.82f))
-            // Eye discs
-            drawCircle(color = accent, radius = r * 0.36f, center = Offset(cx - r * 0.36f, cy - r * 0.2f))
-            drawCircle(color = accent, radius = r * 0.36f, center = Offset(cx + r * 0.36f, cy - r * 0.2f))
-            // Beak
-            drawTriangleEar(cx - r * 0.12f, cy - r * 0.02f, cx + r * 0.12f, cy - r * 0.02f, cx, cy + r * 0.18f, Color(0xFFF4A261))
+            drawTriangleEar(cx - r * 0.62f, cy - r * 0.54f, cx - r * 0.88f, cy - r * 1.06f, cx - r * 0.26f, cy - r * 0.76f, primary)
+            drawTriangleEar(cx + r * 0.62f, cy - r * 0.54f, cx + r * 0.88f, cy - r * 1.06f, cx + r * 0.26f, cy - r * 0.76f, primary)
+            drawOval(color = primary, topLeft = Offset(cx - r * 0.9f, cy - r * 0.8f), size = Size(r * 1.8f, r * 1.56f))
+            drawCircle(color = accent, radius = r * 0.34f, center = Offset(cx - r * 0.34f, cy - r * 0.16f))
+            drawCircle(color = accent, radius = r * 0.34f, center = Offset(cx + r * 0.34f, cy - r * 0.16f))
+            drawTriangleEar(cx - r * 0.12f, cy - r * 0.02f, cx + r * 0.12f, cy - r * 0.02f, cx, cy + r * 0.16f, Color(0xFFF4A261))
         }
 
         Animal.AXOLOTL -> {
-            // 3 feathery gills on each side
-            val gillStroke = Stroke(width = r * 0.16f, cap = StrokeCap.Round)
+            val gillSway = if (lowStim) 0f else sway * r * 0.08f
             for (i in -1..1) {
-                val gy = cy - r * 0.18f + i * r * 0.26f
-                drawLine(accent, Offset(cx - r * 0.82f, gy), Offset(cx - r * 1.28f, gy - r * 0.12f), strokeWidth = gillStroke.width, cap = StrokeCap.Round)
-                drawLine(accent, Offset(cx + r * 0.82f, gy), Offset(cx + r * 1.28f, gy - r * 0.12f), strokeWidth = gillStroke.width, cap = StrokeCap.Round)
+                val gy = cy - r * 0.14f + i * r * 0.24f
+                drawLine(accent, Offset(cx - r * 0.78f, gy), Offset(cx - r * 1.24f, gy - r * 0.1f + gillSway), strokeWidth = r * 0.14f, cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx + r * 0.78f, gy), Offset(cx + r * 1.24f, gy - r * 0.1f - gillSway), strokeWidth = r * 0.14f, cap = StrokeCap.Round)
             }
-            // Wide gentle head
-            drawOval(color = primary, topLeft = Offset(cx - r * 1.02f, cy - r * 0.82f), size = Size(r * 2.04f, r * 1.66f))
+            drawOval(color = primary, topLeft = Offset(cx - r * 0.96f, cy - r * 0.76f), size = Size(r * 1.92f, r * 1.5f))
         }
 
         Animal.FROG -> {
-            // Eye bumps on top
-            drawCircle(color = primary, radius = r * 0.34f, center = Offset(cx - r * 0.48f, cy - r * 0.72f))
-            drawCircle(color = primary, radius = r * 0.34f, center = Offset(cx + r * 0.48f, cy - r * 0.72f))
-            // Wide frog body
-            drawOval(color = primary, topLeft = Offset(cx - r * 1.05f, cy - r * 0.65f), size = Size(r * 2.1f, r * 1.55f))
-            // Soft belly
-            drawOval(color = accent.copy(alpha = 0.7f), topLeft = Offset(cx - r * 0.68f, cy + r * 0.12f), size = Size(r * 1.36f, r * 0.72f))
+            drawCircle(color = primary, radius = r * 0.32f, center = Offset(cx - r * 0.46f, cy - r * 0.64f))
+            drawCircle(color = primary, radius = r * 0.32f, center = Offset(cx + r * 0.46f, cy - r * 0.64f))
+            drawOval(color = primary, topLeft = Offset(cx - r * 0.98f, cy - r * 0.56f), size = Size(r * 1.96f, r * 1.36f))
         }
     }
 }
@@ -246,15 +443,15 @@ private fun DrawScope.drawEyes(
     r: Float,
 ) {
     val ink = Color(0xFF2B2D42)
-    val eyeY = if (animal == Animal.FROG) cy - r * 0.68f else cy - r * 0.18f
-    val eyeDx = if (animal == Animal.FROG) r * 0.48f else r * 0.36f
-    val eyeR = r * 0.11f
+    val eyeY = if (animal == Animal.FROG) cy - r * 0.6f else cy - r * 0.16f
+    val eyeDx = if (animal == Animal.FROG) r * 0.46f else r * 0.34f
+    val eyeR = r * 0.105f
 
     listOf(cx - eyeDx, cx + eyeDx).forEach { ex ->
         when (eyes) {
             Eyes.OPEN -> {
                 drawCircle(color = ink, radius = eyeR, center = Offset(ex, eyeY))
-                drawCircle(color = Color.White.copy(alpha = 0.85f), radius = eyeR * 0.34f, center = Offset(ex - eyeR * 0.25f, eyeY - eyeR * 0.25f))
+                drawCircle(color = Color.White.copy(alpha = 0.9f), radius = eyeR * 0.35f, center = Offset(ex - eyeR * 0.25f, eyeY - eyeR * 0.25f))
             }
             Eyes.WIDE -> {
                 drawCircle(color = ink, radius = eyeR * 1.28f, center = Offset(ex, eyeY))
@@ -275,7 +472,7 @@ private fun DrawScope.drawEyes(
                     color = ink,
                     start = Offset(ex - eyeR * 1.1f, eyeY),
                     end = Offset(ex + eyeR * 1.1f, eyeY),
-                    strokeWidth = r * 0.08f,
+                    strokeWidth = r * 0.075f,
                     cap = StrokeCap.Round,
                 )
             }
@@ -287,7 +484,7 @@ private fun DrawScope.drawEyes(
                     useCenter = false,
                     topLeft = Offset(ex - eyeR * 1.1f, eyeY - eyeR * 0.8f),
                     size = Size(eyeR * 2.2f, eyeR * 1.8f),
-                    style = Stroke(width = r * 0.085f, cap = StrokeCap.Round),
+                    style = Stroke(width = r * 0.08f, cap = StrokeCap.Round),
                 )
             }
         }
@@ -300,26 +497,59 @@ private fun DrawScope.drawMouthAndCheeks(
     cx: Float,
     cy: Float,
     r: Float,
+    sway: Float,
 ) {
     val cheek = Color(animal.cheekHex).copy(alpha = 0.65f)
     val ink = Color(0xFF2B2D42)
-    val cheekY = if (animal == Animal.FROG) cy - r * 0.1f else cy + r * 0.08f
-    drawCircle(color = cheek, radius = r * 0.14f, center = Offset(cx - r * 0.56f, cheekY))
-    drawCircle(color = cheek, radius = r * 0.14f, center = Offset(cx + r * 0.56f, cheekY))
+    val cheekY = if (animal == Animal.FROG) cy - r * 0.08f else cy + r * 0.08f
+    drawCircle(color = cheek, radius = r * 0.13f, center = Offset(cx - r * 0.54f, cheekY))
+    drawCircle(color = cheek, radius = r * 0.13f, center = Offset(cx + r * 0.54f, cheekY))
 
     if (animal != Animal.OWL) {
-        val mouthY = if (animal == Animal.FROG) cy - r * 0.08f else cy + r * 0.12f
+        val mouthY = if (animal == Animal.FROG) cy - r * 0.06f else cy + r * 0.12f
         val sweep = if (eyes == Eyes.HAPPY_ARCS) 160f else 120f
         drawArc(
             color = ink,
             startAngle = (180f - sweep) / 2f,
             sweepAngle = sweep,
             useCenter = false,
-            topLeft = Offset(cx - r * 0.18f, mouthY - r * 0.06f),
-            size = Size(r * 0.36f, r * 0.24f),
-            style = Stroke(width = r * 0.065f, cap = StrokeCap.Round),
+            topLeft = Offset(cx - r * 0.16f, mouthY - r * 0.05f),
+            size = Size(r * 0.32f, r * 0.22f),
+            style = Stroke(width = r * 0.06f, cap = StrokeCap.Round),
         )
     }
+    if (animal == Animal.CAT || animal == Animal.FOX) {
+        // Cute tiny nose
+        drawOval(
+            color = ink.copy(alpha = 0.75f),
+            topLeft = Offset(cx - r * 0.07f, cy - r * 0.02f),
+            size = Size(r * 0.14f, r * 0.09f),
+        )
+    }
+}
+
+private fun DrawScope.drawStudyBook(x: Float, y: Float, size: Float) {
+    drawRoundRect(
+        color = Color(0xFFFDF0D5),
+        topLeft = Offset(x, y),
+        size = Size(size, size * 0.68f),
+        cornerRadius = CornerRadius(size * 0.12f, size * 0.12f),
+    )
+    drawLine(
+        color = Color(0xFF8D99AE),
+        start = Offset(x + size * 0.5f, y + size * 0.08f),
+        end = Offset(x + size * 0.5f, y + size * 0.6f),
+        strokeWidth = size * 0.06f,
+    )
+}
+
+private fun DrawScope.drawSleepZzz(x: Float, y: Float, r: Float, sway: Float) {
+    val c = Color.White.copy(alpha = 0.8f)
+    val dy = sway * r * 0.1f
+    val s = r * 0.18f
+    drawLine(c, Offset(x, y + dy), Offset(x + s, y + dy), strokeWidth = r * 0.05f, cap = StrokeCap.Round)
+    drawLine(c, Offset(x + s, y + dy), Offset(x, y + s + dy), strokeWidth = r * 0.05f, cap = StrokeCap.Round)
+    drawLine(c, Offset(x, y + s + dy), Offset(x + s, y + s + dy), strokeWidth = r * 0.05f, cap = StrokeCap.Round)
 }
 
 private fun DrawScope.drawTriangleEar(
@@ -340,15 +570,16 @@ private fun DrawScope.drawTriangleEar(
     drawPath(path, color = color)
 }
 
-private fun DrawScope.drawSparkles(cx: Float, cy: Float, r: Float, color: Color) {
+private fun DrawScope.drawHeartsAndSparkles(cx: Float, cy: Float, r: Float, color: Color, sway: Float) {
+    val floatY = sway * r * 0.1f
     val points = listOf(
-        Offset(cx - r * 1.15f, cy - r * 0.9f),
-        Offset(cx + r * 1.12f, cy - r * 0.85f),
-        Offset(cx + r * 0.95f, cy - r * 1.2f),
+        Offset(cx - r * 1.15f, cy - r * 0.85f + floatY),
+        Offset(cx + r * 1.15f, cy - r * 0.8f - floatY),
+        Offset(cx + r * 0.88f, cy - r * 1.25f + floatY),
     )
     points.forEach { p ->
-        val s = r * 0.12f
-        drawLine(color, Offset(p.x - s, p.y), Offset(p.x + s, p.y), strokeWidth = r * 0.05f, cap = StrokeCap.Round)
-        drawLine(color, Offset(p.x, p.y - s), Offset(p.x, p.y + s), strokeWidth = r * 0.05f, cap = StrokeCap.Round)
+        val s = r * 0.11f
+        drawLine(color, Offset(p.x - s, p.y), Offset(p.x + s, p.y), strokeWidth = r * 0.048f, cap = StrokeCap.Round)
+        drawLine(color, Offset(p.x, p.y - s), Offset(p.x, p.y + s), strokeWidth = r * 0.048f, cap = StrokeCap.Round)
     }
 }
