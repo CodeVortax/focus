@@ -19,9 +19,14 @@
 
 package com.barq.focus.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -30,6 +35,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -38,9 +45,12 @@ import androidx.compose.foundation.rememberScrollState
 import com.barq.focus.data.AppInfo
 import com.barq.focus.data.Apps
 import com.barq.focus.data.Block
+import com.barq.focus.data.BlockKind
 import com.barq.focus.data.Config
+import com.barq.focus.data.NowLogic
 import com.barq.focus.data.PlannerLogic
 import com.barq.focus.data.Store
+import com.barq.focus.data.TimetablePdf
 import com.barq.focus.data.tr
 import com.barq.focus.data.trf
 
@@ -59,13 +69,28 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
     val ctx = LocalContext.current
     var blocks by remember { mutableStateOf(store.blocks()) }
     var showAdd by remember { mutableStateOf(false) }
+    val pdfExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            try {
+                ctx.contentResolver.openOutputStream(uri)?.use { TimetablePdf.write(blocks, it) }
+                Toast.makeText(ctx, tr("Timetable PDF saved."), Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(ctx, tr("Could not save PDF."), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(tr("Not-free blocks")) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = { IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.Add, "Add") } }
+                actions = {
+                    TextButton(enabled = blocks.isNotEmpty(), onClick = { pdfExport.launch("focus-timetable.pdf") }) {
+                        Text(tr("PDF"))
+                    }
+                    IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.Add, "Add") }
+                }
             )
         }
     ) { pad ->
@@ -79,7 +104,10 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
             if (blocks.isEmpty()) item { Text(tr("No blocks yet.")) }
             items(blocks, key = { it.id }) { b ->
                 Card(Modifier.fillMaxWidth()) {
+                    val bKind = NowLogic.kindOf(b)
                     Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(Color(NowLogic.colorInt(bKind))))
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(b.name, style = MaterialTheme.typography.titleMedium)
                             val dayLabel = when {
@@ -87,7 +115,7 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
                                 b.daysMask != 0 -> PlannerLogic.maskToDaysList(b.daysMask).joinToString(" · ")
                                 else -> tr("Every day")
                             }
-                            Text("${fmt(b.startMin)} – ${fmt(b.endMin)}  ·  $dayLabel", style = MaterialTheme.typography.bodyMedium)
+                            Text("${tr(NowLogic.kindLabel(bKind))}  ·  ${fmt(b.startMin)} – ${fmt(b.endMin)}  ·  $dayLabel", style = MaterialTheme.typography.bodyMedium)
                             if (b.lock) Text(
                                 trf("Locked · %d apps allowed", b.allowed.size) + if (b.strict) " · " + tr("strict") else "",
                                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary
@@ -104,6 +132,7 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
 
     if (showAdd) {
         var name by remember { mutableStateOf("") }
+        var kind by remember { mutableStateOf(BlockKind.STUDY) }
         var s by remember { mutableStateOf("16:00") }
         var e by remember { mutableStateOf("17:00") }
         var daysMask by remember { mutableIntStateOf(0) }
@@ -114,6 +143,10 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
         val apps = remember { Apps.launchables(ctx) }
         val ps = parse(s); val pe = parse(e)
         val dayLabels = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+        val kindOptions = listOf(
+            BlockKind.COURSE, BlockKind.STUDY, BlockKind.SCREEN_FREE,
+            BlockKind.PHONE, BlockKind.OTHER, BlockKind.SLEEP
+        )
 
         AlertDialog(
             onDismissRequest = { showAdd = false },
@@ -121,6 +154,16 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(name, { name = it }, label = { Text(tr("Name (Study, Eat…)")) }, singleLine = true)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        kindOptions.forEach { k ->
+                            FilterChip(
+                                selected = kind == k,
+                                onClick = { kind = k },
+                                leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(Color(NowLogic.colorInt(k)))) },
+                                label = { Text(tr(NowLogic.kindLabel(k))) }
+                            )
+                        }
+                    }
                     OutlinedTextField(s, { s = it }, label = { Text(tr("From (HH:mm)")) }, singleLine = true, isError = ps == null)
                     OutlinedTextField(e, { e = it }, label = { Text(tr("To (HH:mm)")) }, singleLine = true, isError = pe == null)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -152,7 +195,7 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
                 TextButton(enabled = name.isNotBlank() && ps != null && pe != null, onClick = {
                     blocks = blocks + Block(
                         System.currentTimeMillis(), name.trim(), ps!!, pe!!, lock, strict,
-                        if (lock) allowed else emptySet(), daysMask = daysMask
+                        if (lock) allowed else emptySet(), daysMask = daysMask, kind = kind.name
                     )
                     store.saveBlocks(blocks)
                     com.barq.focus.service.PreEventNudger.rescheduleAsync(ctx)

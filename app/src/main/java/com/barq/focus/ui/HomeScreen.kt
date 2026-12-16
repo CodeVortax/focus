@@ -285,7 +285,7 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
                             progress = { done / total.toFloat() },
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
                         )
-                        if (total > 0 && done < total) {
+                        if (!store.adhdMode && total > 0 && done < total) {
                             Text(
                                 if (store.partialEligible(cards)) trf("Halfway milestone reached! Tap End day if you want +%d min now.", Config.PARTIAL_BONUS)
                                 else trf("Next reward: +%d min bonus when all subjects are done", Config.DAY_BONUS),
@@ -297,7 +297,7 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             StatChip(Icons.Rounded.LocalActivity, com.barq.focus.data.hmText(store.bankSec()))
                             StatChip(Icons.Rounded.Smartphone, "$swipes")
-                            StatChip(Icons.Rounded.LocalFireDepartment, "$workStreak")
+                            if (!store.adhdMode) StatChip(Icons.Rounded.LocalFireDepartment, "$workStreak")
                             if (shields > 0) StatChip(Icons.Rounded.Shield, "$shields")
                             if (backlogPlanned.isNotEmpty()) {
                                 StatChip(Icons.Default.CalendarMonth, trf("Pool %d", backlogPlanned.size))
@@ -306,7 +306,8 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
                         }
                         if (moreOpen) {
                             Text(
-                                trf("Shorts today: %d swiped, %d min", swipes, shortsMin) + "  ·  " + trf("Light streak: %d", lightStreak),
+                                if (store.adhdMode) trf("Shorts today: %d swiped, %d min", swipes, shortsMin)
+                                else trf("Shorts today: %d swiped, %d min", swipes, shortsMin) + "  ·  " + trf("Light streak: %d", lightStreak),
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             val (weekLeft, weekAll) = Weekly.progress(cards)
@@ -317,7 +318,7 @@ fun HomeScreen(store: Store, onOpen: (FocusCard) -> Unit, go: (String) -> Unit) 
                             Text(tr(Game.titleOf(lvl).second), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             TextButton(onClick = { go("games") }, contentPadding = PaddingValues(0.dp)) { Text(tr("Take a break")) }
                             AiShareRow({ com.barq.focus.data.DayExport.build(ctx, store) })
-                            if (total > 0 && done < total) {
+                            if (!store.adhdMode && total > 0 && done < total) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     TextButton(onClick = { showEnd = true }, contentPadding = PaddingValues(0.dp)) { Text(tr("End day")) }
                                     Spacer(Modifier.weight(1f))

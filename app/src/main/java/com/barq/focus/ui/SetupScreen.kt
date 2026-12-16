@@ -166,6 +166,31 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
             Modifier.padding(pad).fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 720.dp).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            var adhdMode by remember { mutableStateOf(store.adhdMode) }
+            Group("focus_style", Icons.Default.Tune, "Focus style", if (adhdMode) "ADHD-friendly (gentle)" else "Standard (classic)") {
+                Text(tr("Choose how Focus starts and guides you."), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !adhdMode,
+                        onClick = { adhdMode = false; store.applyFocusMode(false) },
+                        label = { Text(tr("Standard (Classic)")) }
+                    )
+                    FilterChip(
+                        selected = adhdMode,
+                        onClick = { adhdMode = true; store.applyFocusMode(true) },
+                        label = { Text(tr("ADHD-friendly (Gentle)")) }
+                    )
+                }
+                Text(
+                    tr(
+                        if (adhdMode) "Opens on the Now screen, defaults to 2-minute low-energy starts, softens gates, and hides streak pressure."
+                        else "Opens on Home with subjects, treat bank, XP, streaks, and optional strict gates."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Group("perms", Icons.Default.Security, "Permissions", if (missing == 0) "All set" else trf("%d still needed", missing), missing > 0) {
                 PermRow("Usage access", "Needed to see which app is in front.", usage) {
                     ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -438,7 +463,22 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
                 }
             }
 
-            Group("companion", Icons.Default.Star, "Study companion", "Short kind lines on the gate and the timer") {
+            Group("companion", Icons.Default.Star, "Study companion", "Animal buddy, mode, and kind lines") {
+                var petOn by remember { mutableStateOf(store.companionPetOn) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("Show animal buddy"), Modifier.weight(1f))
+                    Switch(checked = petOn, onCheckedChange = { petOn = it; store.companionPetOn = it })
+                }
+                if (petOn) {
+                    var animal by remember { mutableStateOf(store.companionAnimal()) }
+                    var mode by remember { mutableStateOf(store.companionMode()) }
+                    com.barq.companion.compose.CompanionPicker(
+                        selectedAnimal = animal,
+                        selectedMode = mode,
+                        onSelectAnimal = { animal = it; store.companionAnimalName = it.name },
+                        onSelectMode = { mode = it; store.companionModeName = it.name },
+                    )
+                }
                 var on by remember { mutableStateOf(store.supportOn) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("Show kind lines"), Modifier.weight(1f))

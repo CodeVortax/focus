@@ -41,6 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextDirection
+import com.barq.companion.compose.CompanionPet
+import com.barq.companion.core.CompanionBrain
+import com.barq.companion.core.CompanionLines
+import com.barq.companion.core.Event as CompanionEvent
 import com.barq.focus.data.FocusCard
 import com.barq.focus.data.Store
 import com.barq.focus.service.Alerts
@@ -99,6 +103,29 @@ fun TimerScreen(store: Store, card: FocusCard, onExit: () -> Unit) {
 
     var compact by remember { mutableStateOf(store.timerCompact) }
     val running = endAt != 0L && !done
+    val companionOn = store.companionPetOn
+    val brain = remember { CompanionBrain() }
+    var companionState by remember {
+        mutableStateOf(
+            brain.start(System.currentTimeMillis(), store.companionAnimal(), store.companionMode())
+                .let { if (running) brain.reduce(it, CompanionEvent.WorkStarted, System.currentTimeMillis()) else it }
+        )
+    }
+    LaunchedEffect(running, done) {
+        val nowMs = System.currentTimeMillis()
+        companionState = when {
+            done -> brain.reduce(companionState, CompanionEvent.BlockCompleted, nowMs)
+            running -> brain.reduce(companionState, CompanionEvent.WorkStarted, nowMs)
+            else -> brain.reduce(companionState, CompanionEvent.WorkStopped, nowMs)
+        }
+    }
+    LaunchedEffect(companionOn) {
+        if (!companionOn) return@LaunchedEffect
+        while (true) {
+            delay(1_000)
+            companionState = brain.reduce(companionState, CompanionEvent.Tick, System.currentTimeMillis())
+        }
+    }
 
     val land = isLandscape()
     Scaffold(
@@ -132,6 +159,26 @@ fun TimerScreen(store: Store, card: FocusCard, onExit: () -> Unit) {
                 onStop = { store.stopActive(); syncTimerOutputs(); onExit() },
                 onToggleCompact = { compact = !compact; store.timerCompact = compact }
             )
+            if (companionOn) {
+                Spacer(Modifier.height(if (land) 8.dp else 16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CompanionPet(
+                        state = companionState,
+                        size = if (land) 56.dp else 72.dp,
+                        onTap = {
+                            companionState = brain.reduce(companionState, CompanionEvent.Tap, System.currentTimeMillis())
+                        },
+                    )
+                    Text(
+                        text = CompanionLines.lineFor(companionState),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (done) {
                 Spacer(Modifier.height(if (land) 12.dp else 24.dp))
                 Button(onClick = onExit) { Text(tr("Back")) }

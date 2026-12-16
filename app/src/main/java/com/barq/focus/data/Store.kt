@@ -72,6 +72,7 @@ data class Block(
     val allowed: Set<String> = emptySet(),
     val daysMask: Int = 0,                     // bit 0 = MON .. bit 6 = SUN; 0 = every day
     val date: String = "",                     // optional YYYY-MM-DD date filter; "" = recurring
+    val kind: String = "",                     // optional BlockKind.name; "" = infer from name
 ) {
     fun contains(m: Int) = if (startMin <= endMin) m in startMin until endMin else (m >= startMin || m < endMin)
 
@@ -351,7 +352,7 @@ class Store(ctx: Context) {
                 o.getLong("id"), o.getString("name"), o.getInt("s"), o.getInt("e"),
                 o.optBoolean("lock", false), o.optBoolean("strict", false),
                 o.optJSONArray("allowed")?.let { arr -> (0 until arr.length()).map { i -> arr.getString(i) }.toSet() } ?: emptySet(),
-                o.optInt("dm", 0), o.optString("dt", "")
+                o.optInt("dm", 0), o.optString("dt", ""), o.optString("k", "")
             )
         }
     }
@@ -362,7 +363,7 @@ class Store(ctx: Context) {
             val al = JSONArray(); it.allowed.forEach { pkg -> al.put(pkg) }
             a.put(JSONObject().put("id", it.id).put("name", it.name).put("s", it.startMin).put("e", it.endMin)
                 .put("lock", it.lock).put("strict", it.strict).put("allowed", al)
-                .put("dm", it.daysMask).put("dt", it.date))
+                .put("dm", it.daysMask).put("dt", it.date).put("k", it.kind))
         }
         p.edit().putString("blocks", a.toString()).apply()
     }
@@ -728,10 +729,44 @@ class Store(ctx: Context) {
         p.edit().remove("media_pos_${cardId}_$idx").apply()
     }
 
-    // ---- first-run guide ----
+    // ---- first-run guide & focus style ----
     var onboarded: Boolean
         get() = p.getBoolean("onboarded", false)
         set(v) { p.edit().putBoolean("onboarded", v).apply() }
+    /** True when the user prefers Focus's ADHD-friendly mode (Now screen first, 2-min starts, no streak shame). */
+    var adhdMode: Boolean
+        get() = p.getBoolean("adhd_mode", false)
+        set(v) { p.edit().putBoolean("adhd_mode", v).apply() }
+    /** Default state of Low-energy mode on the Now screen. */
+    var lowEnergyDefault: Boolean
+        get() = p.getBoolean("low_energy_default", false)
+        set(v) { p.edit().putBoolean("low_energy_default", v).apply() }
+
+    /** Switches between Standard (classic) and ADHD-friendly (gentle) defaults. */
+    fun applyFocusMode(adhd: Boolean) {
+        adhdMode = adhd
+        if (adhd) {
+            lowEnergyDefault = true
+            strictShorts = false
+            launcherStrict = false
+            launcherOnlyAllowed = false
+            supportOn = true
+        } else {
+            lowEnergyDefault = false
+        }
+    }
+
+    /** Basic-needs check-in for a given day (water, protein, move, sun, sleep). */
+    fun basicNeedsDone(dayIso: String): Set<String> =
+        p.getStringSet("needs_$dayIso", null)?.toSet() ?: emptySet()
+
+    fun toggleBasicNeed(dayIso: String, key: String): Set<String> {
+        val next = basicNeedsDone(dayIso).toMutableSet()
+        if (!next.add(key)) next.remove(key)
+        p.edit().putStringSet("needs_$dayIso", next).apply()
+        return next
+    }
+
     /** True on a fresh install: nothing saved yet. (Existing users skip the guide; Settings can replay it.) */
     fun isFresh(): Boolean = !onboarded && !p.contains("cards")
 
@@ -758,6 +793,25 @@ class Store(ctx: Context) {
     var supportTone: Int                          // 0 any, 1 calm, 2 warm, 3 playful
         get() = p.getInt("support_tone", 0).coerceIn(0, 3)
         set(v) { p.edit().putInt("support_tone", v.coerceIn(0, 3)).apply() }
+
+    // ---- visual study companion (animal + mode) ----
+    var companionPetOn: Boolean
+        get() = p.getBoolean("companion_pet_on", true)
+        set(v) { p.edit().putBoolean("companion_pet_on", v).apply() }
+    var companionAnimalName: String
+        get() = p.getString("companion_animal", "CAT") ?: "CAT"
+        set(v) { p.edit().putString("companion_animal", v).apply() }
+    var companionModeName: String
+        get() = p.getString("companion_mode", "BODY_DOUBLE") ?: "BODY_DOUBLE"
+        set(v) { p.edit().putString("companion_mode", v).apply() }
+
+    fun companionAnimal(): com.barq.companion.core.Animal =
+        runCatching { com.barq.companion.core.Animal.valueOf(companionAnimalName) }
+            .getOrDefault(com.barq.companion.core.Animal.CAT)
+
+    fun companionMode(): com.barq.companion.core.CompanionMode =
+        runCatching { com.barq.companion.core.CompanionMode.valueOf(companionModeName) }
+            .getOrDefault(com.barq.companion.core.CompanionMode.BODY_DOUBLE)
 
     // ---- hidden developer options (tap the version 7 times) ----
     var devOptions: Boolean

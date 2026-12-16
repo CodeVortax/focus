@@ -79,7 +79,15 @@ fun FocusApp() {
     val db = remember { Db.get(ctx) }
 
     // a real back stack: back returns to where you were, and each screen remembers its scroll position
-    val stack = remember { mutableStateListOf(Dest(if (fresh) "welcome" else "home")) }
+    val stack = remember {
+        mutableStateListOf<Dest>().apply {
+            when {
+                fresh -> add(Dest("welcome"))
+                store.adhdMode -> { add(Dest("home")); add(Dest("now")) }
+                else -> add(Dest("home"))
+            }
+        }
+    }
     var forward by remember { mutableStateOf(true) }
     val saveable = rememberSaveableStateHolder()
 
@@ -208,7 +216,10 @@ fun FocusApp() {
                         "launcher" -> LauncherScreen(store, back)
                         "theme" -> ThemeScreen(store, back)
                         "setup" -> SetupScreen(store, back, onTour = { push("welcome") })
-                        "welcome" -> OnboardingScreen(store) { reset("home") }
+                        "welcome" -> OnboardingScreen(store) {
+                            reset("home")
+                            if (store.adhdMode) push("now")
+                        }
                         else -> HomeScreen(store, onOpen = { open(it) }, go = { push(it) })
                     }
                 }
