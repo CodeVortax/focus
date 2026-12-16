@@ -55,17 +55,19 @@ object SysUsage {
     }
 
     /** Checks PACKAGE_USAGE_STATS via AppOpsManager (adopted from AppUsageTracker). */
-    fun hasUsagePermission(ctx: Context): Boolean = try {
-        val aom = ctx.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            aom.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
-        } else {
-            @Suppress("DEPRECATION")
-            aom.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+    fun hasUsagePermission(ctx: Context): Boolean {
+        return try {
+            val aom = ctx.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                aom.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                aom.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) {
+            false
         }
-        mode == AppOpsManager.MODE_ALLOWED
-    } catch (_: Exception) {
-        false
     }
 
     fun spans(ctx: Context, from: Long, to: Long): List<UsageSpan> {
