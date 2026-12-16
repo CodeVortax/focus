@@ -813,6 +813,40 @@ class Store(ctx: Context) {
         runCatching { com.barq.companion.core.CompanionMode.valueOf(companionModeName) }
             .getOrDefault(com.barq.companion.core.CompanionMode.BODY_DOUBLE)
 
+    /** How big the pet draws on the Now screen (dp). Small by default so it never pushes the text away. */
+    var companionSizeDp: Int
+        get() = p.getInt("companion_size_dp", 48).coerceIn(32, 120)
+        set(v) { p.edit().putInt("companion_size_dp", v.coerceIn(32, 120)).apply() }
+
+    /** The pet works at a laptop during study blocks instead of holding a notebook. */
+    var companionLaptop: Boolean
+        get() = p.getBoolean("companion_laptop", true)
+        set(v) { p.edit().putBoolean("companion_laptop", v).apply() }
+
+    // ---- gentle reminders (water, stretch, eyes, next block) ----
+    /** Water nudge every N minutes while you are in a block; 0 = off. */
+    var remindWaterMin: Int
+        get() = p.getInt("remind_water_min", 50)
+        set(v) { p.edit().putInt("remind_water_min", v.coerceIn(0, 240)).apply() }
+    /** Stretch nudge after a long stretch of study; 0 = off. */
+    var remindStretchMin: Int
+        get() = p.getInt("remind_stretch_min", 45)
+        set(v) { p.edit().putInt("remind_stretch_min", v.coerceIn(0, 240)).apply() }
+    /** Last time each reminder fired (millis), so they never repeat too soon. */
+    var lastRemindAt: Long
+        get() = p.getLong("last_remind_at", 0L)
+        set(v) { p.edit().putLong("last_remind_at", v).apply() }
+
+    // ---- the gate: "what time is it for?" ----
+    /** Show the timetable gate card on the Now screen. */
+    var gateOn: Boolean
+        get() = p.getBoolean("gate_on", true)
+        set(v) { p.edit().putBoolean("gate_on", v).apply() }
+    /** Quiet, smaller Now screen: one block, the pet, nothing else to decide. */
+    var nowMinimal: Boolean
+        get() = p.getBoolean("now_minimal", false)
+        set(v) { p.edit().putBoolean("now_minimal", v).apply() }
+
     // ---- hidden developer options (tap the version 7 times) ----
     var devOptions: Boolean
         get() = p.getBoolean("dev_options", false)

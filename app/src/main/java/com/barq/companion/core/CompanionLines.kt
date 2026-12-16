@@ -37,5 +37,13 @@ object CompanionLines {
         }
         Mood.STRETCHING -> "Big stretch. Unclench your shoulders."
         Mood.CURIOUS -> "Parked that thought. Back to this."
+        Mood.RESTING -> when (state.animal) {
+            Animal.CAT -> "Purr. That sip counted."
+            Animal.FOX -> "Tail swish. Good little break."
+            Animal.CAPYBARA -> "Unbothered and hydrated."
+            Animal.OWL -> "Wise move. Rest the eyes."
+            Animal.AXOLOTL -> "Bubble of approval."
+            Animal.FROG -> "Ribbit. Nicely done."
+        }
     }
 }

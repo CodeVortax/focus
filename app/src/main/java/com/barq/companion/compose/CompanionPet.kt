@@ -33,29 +33,39 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import com.barq.companion.core.Animal
 import com.barq.companion.core.CompanionMode
 import com.barq.companion.core.CompanionState
 import com.barq.companion.core.Eyes
 import com.barq.companion.core.Mood
 import com.barq.companion.core.Poses
+import com.barq.companion.core.Prop
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
 
 /**
  * Calm, articulated vector-drawn companion pet that reads [CompanionState] and [Pose].
- * Each animal has animated body, paws/wings/gills, tail wag, ear twitches, and mood props.
+ * Each animal has an animated body, paws/wings/gills, tail wag, ear twitches, and mood props.
+ *
+ * Two sizes: below [SMALL_PX] every detail is simplified and lines are made a little bolder, so the pet still reads
+ * at 40-64 dp (badges, launcher, the Now card) instead of turning into fog.
  */
+private const val SMALL_PX = 96f
+
 @Composable
 fun CompanionPet(
     state: CompanionState,
     modifier: Modifier = Modifier,
     size: Dp = 96.dp,
     onTap: (() -> Unit)? = null,
+    /** What the pet is holding: a laptop to study on, a glass of water, a phone reminder, or nothing. */
+    prop: Prop = Prop.NONE,
 ) {
     val pose = remember(state.mood, state.mode) { Poses.of(state.mood, state.mode) }
     val lowStim = state.mode == CompanionMode.LOW_STIM
+    val small = with(LocalDensity.current) { size.toPx() < SMALL_PX }
     val infinite = rememberInfiniteTransition(label = "companion_life")
 
     val breath by infinite.animateFloat(
@@ -76,7 +86,7 @@ fun CompanionPet(
             animation = tween(
                 durationMillis = when {
                     lowStim -> 7_000
-                    state.mood == Mood.HAPPY || state.mood == Mood.CELEBRATING -> 1_100
+                    state.mood == Mood.HAPPY || state.mood == Mood.CELEBRATING || state.mood == Mood.RESTING -> 1_100
                     state.mood == Mood.SLEEPING -> 4_500
                     else -> 2_600
                 },
@@ -144,6 +154,8 @@ fun CompanionPet(
         val cx = w * 0.5f
         val groundY = h * 0.88f
         val r = minOf(w, h) * 0.25f
+        // below this the whiskers and tails would only be mud; keep the face, drop the filigree
+        val fine = minOf(w, h) >= SMALL_PX
         val sway = if (lowStim) 0f else sin(lifePhase)
         val bodyCenterY = groundY - r * 0.65f + h * bounceOffset
         val headCenterY = bodyCenterY - r * (0.85f - 0.16f * stretchFactor) + (breath - 1f) * r * 0.5f
@@ -156,7 +168,7 @@ fun CompanionPet(
         )
 
         // Tail / back appendages move behind the body
-        drawBackAppendage(state.animal, state.mood, cx, bodyCenterY, r, sway, stretchFactor)
+        if (fine) drawBackAppendage(state.animal, state.mood, cx, bodyCenterY, r, sway, stretchFactor)
 
         // Articulated body + paws
         drawSeatedBody(state.animal, state.mood, cx, bodyCenterY, r, breath, sway, stretchFactor, lowStim)
@@ -165,20 +177,130 @@ fun CompanionPet(
         val headTilt = pose.headTiltDeg + if (lowStim) 0f else sway * 2.2f
         rotate(degrees = headTilt, pivot = Offset(cx, headCenterY)) {
             drawHeadAndEars(state.animal, state.mood, cx, headCenterY, r * breath, sway, lowStim)
-            drawEyes(state.animal, effectiveEyes, cx, headCenterY, r * breath)
+            drawEyes(state.animal, effectiveEyes, cx, headCenterY, r * breath, detailed = fine)
             drawMouthAndCheeks(state.animal, effectiveEyes, cx, headCenterY, r * breath, sway)
         }
 
         // Mood props & particles: study notebook when WORKING, Zzz when SLEEPING, hearts/sparkles when HAPPY/CELEBRATING
-        if (state.mood == Mood.WORKING) {
+        if (state.mood == Mood.WORKING && prop == Prop.NONE) {
             drawStudyBook(cx - r * 1.15f, groundY - r * 0.22f, r * 0.55f)
         }
-        if (state.mood == Mood.SLEEPING && !lowStim) {
+        if (state.mood == Mood.SLEEPING && !lowStim && fine) {
             drawSleepZzz(cx + r * 0.95f, headCenterY - r * 0.9f, r, sway)
         }
         if (pose.sparkles) {
             drawHeartsAndSparkles(cx, headCenterY, r, Color(state.animal.accentHex), sway)
         }
+
+        // What the pet is doing: a laptop it types on, a glass of water it sips, a phone it holds up.
+        if (!lowStim || prop != Prop.NONE) {
+            when (prop) {
+                Prop.LAPTOP -> drawLaptop(cx, groundY - r * 0.12f, r, lifePhase, small)
+                Prop.WATER -> drawWater(cx + r * 0.95f, groundY - r * 0.55f, r, lifePhase, breath, small)
+                Prop.PHONE_REMINDER -> drawPhoneReminder(cx - r * 0.95f, groundY - r * 0.7f, r, lifePhase, small)
+                Prop.NONE -> Unit
+            }
+        }
+    }
+}
+
+/** A tiny open laptop the pet types on: the lid glows, one paw taps, and lines of "work" appear now and then. */
+private fun DrawScope.drawLaptop(cx: Float, y: Float, r: Float, phase: Float, small: Boolean) {
+    val w = r * 1.5f
+    val lidH = r * 0.78f
+    val tap = (sin(phase * 3f) * 0.5f + 0.5f) * r * 0.05f
+    // keyboard base
+    drawRoundRect(
+        color = Color(0xFF37474F),
+        topLeft = Offset(cx - w * 0.62f, y - r * 0.1f),
+        size = Size(w * 1.24f, r * 0.22f),
+        cornerRadius = CornerRadius(r * 0.08f, r * 0.08f),
+    )
+    // lid
+    drawRoundRect(
+        color = Color(0xFF546E7A),
+        topLeft = Offset(cx - w * 0.5f, y - lidH * 0.62f),
+        size = Size(w, lidH * 0.62f),
+        cornerRadius = CornerRadius(r * 0.1f, r * 0.1f),
+    )
+    // screen with a soft calm glow
+    drawRoundRect(
+        color = Color(0xFFB3E5FC),
+        topLeft = Offset(cx - w * 0.42f, y - lidH * 0.55f),
+        size = Size(w * 0.84f, lidH * 0.44f),
+        cornerRadius = CornerRadius(r * 0.06f, r * 0.06f),
+    )
+    if (!small) {
+        // two "lines of writing" that grow and shrink
+        val grow = (sin(phase * 1.6f) * 0.5f + 0.5f)
+        drawLine(Color(0xFF4FC3F7), Offset(cx - w * 0.34f, y - lidH * 0.42f), Offset(cx - w * 0.34f + w * 0.4f * grow, y - lidH * 0.42f), strokeWidth = r * 0.045f, cap = StrokeCap.Round)
+        drawLine(Color(0xFF4FC3F7).copy(alpha = 0.7f), Offset(cx - w * 0.34f, y - lidH * 0.3f), Offset(cx - w * 0.34f + w * 0.26f * (1f - grow), y - lidH * 0.3f), strokeWidth = r * 0.045f, cap = StrokeCap.Round)
+    }
+    // a tapping paw on the keyboard
+    drawOval(
+        color = Color(0xFFF4A261),
+        topLeft = Offset(cx + w * 0.08f, y - r * 0.14f + tap),
+        size = Size(r * 0.34f, r * 0.22f),
+    )
+}
+
+/** A glass of water with a gentle ripple; a few bubbles rise now and then. */
+private fun DrawScope.drawWater(x: Float, y: Float, r: Float, phase: Float, breath: Float, small: Boolean) {
+    val glassW = r * 0.6f
+    val glassH = r * 0.78f
+    drawRoundRect(
+        color = Color.White.copy(alpha = 0.35f),
+        topLeft = Offset(x - glassW / 2f, y),
+        size = Size(glassW, glassH),
+        cornerRadius = CornerRadius(r * 0.1f, r * 0.1f),
+    )
+    val level = glassH * (0.55f + 0.03f * (breath - 1f) * 10f).coerceIn(0.4f, 0.72f)
+    val waterBlue = Color(0xFF64B5F6).copy(alpha = 0.85f)
+    drawRoundRect(
+        color = waterBlue,
+        topLeft = Offset(x - glassW * 0.44f, y + glassH - level),
+        size = Size(glassW * 0.88f, level * 0.9f),
+        cornerRadius = CornerRadius(r * 0.08f, r * 0.08f),
+    )
+    // ripple on the surface
+    val ripple = sin(phase * 2f) * r * 0.03f
+    drawLine(
+        color = Color.White.copy(alpha = 0.75f),
+        start = Offset(x - glassW * 0.4f, y + glassH - level + ripple),
+        end = Offset(x + glassW * 0.4f, y + glassH - level - ripple),
+        strokeWidth = r * 0.04f,
+        cap = StrokeCap.Round,
+    )
+    if (!small) {
+        val b = (phase % (2f * PI.toFloat())) / (2f * PI.toFloat())
+        drawCircle(Color.White.copy(alpha = 0.55f * (1f - b)), radius = r * 0.05f, center = Offset(x + glassW * 0.1f, y + glassH - level * b - r * 0.05f))
+    }
+}
+
+/** A small phone held up with a "drink water" bell bouncing on it, for reminders. */
+private fun DrawScope.drawPhoneReminder(x: Float, y: Float, r: Float, phase: Float, small: Boolean) {
+    val w = r * 0.52f
+    val h = r * 0.86f
+    drawRoundRect(
+        color = Color(0xFF2B2D42),
+        topLeft = Offset(x - w / 2f, y),
+        size = Size(w, h),
+        cornerRadius = CornerRadius(r * 0.1f, r * 0.1f),
+    )
+    drawRoundRect(
+        color = Color(0xFFE1F5FE),
+        topLeft = Offset(x - w * 0.4f, y + r * 0.1f),
+        size = Size(w * 0.8f, h * 0.66f),
+        cornerRadius = CornerRadius(r * 0.05f, r * 0.05f),
+    )
+    // a little drop of water in the middle of the screen
+    drawCircle(Color(0xFF42A5F5), radius = r * 0.07f, center = Offset(x, y + h * 0.36f))
+    if (!small) {
+        val pop = 1f + 0.25f * (sin(phase * 4f) * 0.5f + 0.5f)
+        val a = Color(0xFFFFB74D).copy(alpha = 0.9f)
+        val by = y - r * 0.18f
+        drawCircle(a, radius = r * 0.1f * pop, center = Offset(x + w * 0.42f, by))
+        drawLine(a, Offset(x + w * 0.42f, by + r * 0.11f), Offset(x + w * 0.42f, by + r * 0.16f), strokeWidth = r * 0.05f, cap = StrokeCap.Round)
     }
 }
 
@@ -194,7 +316,7 @@ private fun DrawScope.drawBackAppendage(
     val primary = Color(animal.primaryHex)
     val accent = Color(animal.accentHex)
     val tailWag = when (mood) {
-        Mood.HAPPY, Mood.CELEBRATING -> sway * 22f
+        Mood.HAPPY, Mood.CELEBRATING, Mood.RESTING -> sway * 22f
         Mood.SLEEPING -> sway * 3f
         else -> sway * 11f
     }
@@ -306,7 +428,7 @@ private fun DrawScope.drawSeatedBody(
             // Animated flapping wings!
             val flap = when {
                 lowStim -> 0f
-                mood == Mood.HAPPY || mood == Mood.CELEBRATING -> -26f + sway * 18f
+                mood == Mood.HAPPY || mood == Mood.CELEBRATING || mood == Mood.RESTING -> -26f + sway * 18f
                 mood == Mood.STRETCHING -> -34f
                 else -> sway * 4f
             }
@@ -328,7 +450,7 @@ private fun DrawScope.drawSeatedBody(
 
         else -> {
             // Front paws: knead/wave when happy, stretch forward when stretching, rest calmly otherwise
-            val pawWave = if (!lowStim && (mood == Mood.HAPPY || mood == Mood.CELEBRATING)) sway * r * 0.14f else 0f
+            val pawWave = if (!lowStim && (mood == Mood.HAPPY || mood == Mood.CELEBRATING || mood == Mood.RESTING)) sway * r * 0.14f else 0f
             val pawOut = stretch * r * 0.45f
             val pawColor = if (animal == Animal.FOX) accent else primary
             drawOval(
@@ -401,7 +523,7 @@ private fun DrawScope.drawHeadAndEars(
                 cornerRadius = CornerRadius(r * 0.72f, r * 0.72f),
             )
             drawOval(color = accent.copy(alpha = 0.55f), topLeft = Offset(cx - r * 0.44f, cy - r * 0.04f), size = Size(r * 0.88f, r * 0.56f))
-            if (mood == Mood.HAPPY || mood == Mood.CELEBRATING) {
+            if (mood == Mood.HAPPY || mood == Mood.CELEBRATING || mood == Mood.RESTING) {
                 val citrusBob = if (lowStim) 0f else sway * r * 0.05f
                 drawCircle(color = Color(0xFFF77F00), radius = r * 0.22f, center = Offset(cx, cy - r * 0.9f + citrusBob))
                 drawCircle(color = Color(0xFF52B788), radius = r * 0.07f, center = Offset(cx + r * 0.09f, cy - r * 1.1f + citrusBob))
@@ -441,6 +563,7 @@ private fun DrawScope.drawEyes(
     cx: Float,
     cy: Float,
     r: Float,
+    detailed: Boolean = true,
 ) {
     val ink = Color(0xFF2B2D42)
     val eyeY = if (animal == Animal.FROG) cy - r * 0.6f else cy - r * 0.16f
@@ -451,11 +574,11 @@ private fun DrawScope.drawEyes(
         when (eyes) {
             Eyes.OPEN -> {
                 drawCircle(color = ink, radius = eyeR, center = Offset(ex, eyeY))
-                drawCircle(color = Color.White.copy(alpha = 0.9f), radius = eyeR * 0.35f, center = Offset(ex - eyeR * 0.25f, eyeY - eyeR * 0.25f))
+                if (detailed) drawCircle(color = Color.White.copy(alpha = 0.9f), radius = eyeR * 0.35f, center = Offset(ex - eyeR * 0.25f, eyeY - eyeR * 0.25f))
             }
             Eyes.WIDE -> {
                 drawCircle(color = ink, radius = eyeR * 1.28f, center = Offset(ex, eyeY))
-                drawCircle(color = Color.White, radius = eyeR * 0.44f, center = Offset(ex - eyeR * 0.3f, eyeY - eyeR * 0.3f))
+                if (detailed) drawCircle(color = Color.White, radius = eyeR * 0.44f, center = Offset(ex - eyeR * 0.3f, eyeY - eyeR * 0.3f))
             }
             Eyes.HALF -> {
                 drawArc(

@@ -11,6 +11,8 @@ jobs:
   debug-build:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write      # the debug build publishes itself as a prerelease for easy download
 
     steps:
       - name: Checkout
@@ -41,7 +43,9 @@ jobs:
       - name: Package distinctly named debug APKs and zip
         run: |
           VN=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          VC=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
           echo "VERSION_NAME=$VN" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VC" >> "$GITHUB_ENV"
           mkdir -p dist-debug
           cp app/build/outputs/apk/debug/app-debug.apk "dist-debug/focus-debug-v${VN}.apk"
           cp ai/build/outputs/apk/debug/ai-debug.apk "dist-debug/focus-study-mate-debug-v${VN}.apk"
@@ -52,3 +56,23 @@ jobs:
         with:
           name: focus-debug-apks-v${{ env.VERSION_NAME }}
           path: dist-debug/*
+          retention-days: 14
+
+      # A plain debug build you can download straight to the phone, without the release workflow or any secrets.
+      - name: Publish debug build for download
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: debug-build-${{ env.VERSION_CODE }}
+          name: Debug build v${{ env.VERSION_NAME }} (${{ github.ref_name }})
+          body: |
+            Automatic **debug** build of `${{ github.sha }}` on `${{ github.ref_name }}`.
+            Unsigned-for-release (debug keystore) and not for the Play Store: install it directly on the phone.
+          files: |
+            dist-debug/focus-debug-v${{ env.VERSION_NAME }}.apk
+            dist-debug/focus-study-mate-debug-v${{ env.VERSION_NAME }}.apk
+            dist-debug/SHA256SUMS-debug.txt
+          prerelease: true
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

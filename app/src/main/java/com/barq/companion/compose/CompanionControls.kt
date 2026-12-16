@@ -35,7 +35,7 @@ fun CompanionCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CompanionPet(state = state, size = 72.dp, onTap = onTap)
+        CompanionPet(state = state, size = 56.dp, onTap = onTap)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "${state.animal.displayName} · ${state.mode.displayName}",

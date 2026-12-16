@@ -31,21 +31,84 @@ import java.io.OutputStream
 object TimetablePdf {
     private const val PAGE_W = 842
     private const val PAGE_H = 595
+    private const val NUM_PAGES = 2
     private val DAYS = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
     private val LEGEND_KINDS = listOf(
         BlockKind.COURSE, BlockKind.STUDY, BlockKind.SCREEN_FREE,
         BlockKind.PHONE, BlockKind.OTHER, BlockKind.SLEEP
     )
 
+    /** The same words the therapist asked for: what each colour means and how to use the table on a bad day. */
+    val ADVICE = listOf(
+        "Course" to "Fixed time. You only have to be there, books open.",
+        "Study" to "Start with 2 minutes. If the 2 minutes go badly, stop and tick the plan anyway.",
+        "Screen-free" to "Phone face-down in another room. Not a test: a rest for the noise.",
+        "Phone / free time" to "Yours. Guilt-free. Nothing is owed when this colour shows.",
+        "Other activity" to "The thing you decided to try (walk, draw, music). Pick one and write it on the print.",
+        "Sleep" to "Lights low, phone charging away from the bed. Same time every day, weekends too.",
+    )
+    val STEPS = listOf(
+        "Print this. Tape it where you can see it from the desk or the bed.",
+        "Lost? Find the colour of the clock, not the day: the table always tells you where you are.",
+        "An event came up? Jump straight into whatever colour the clock is on. You do not have to catch up.",
+        "Low energy, low focus, low motivation: do the first 2 minutes of that colour only, then decide again.",
+        "Missed a block? Nothing is lost. The next colour is already the plan.",
+        "Every colour is a different thing, so switching costs less: same place, same 2-minute start.",
+    )
+
     private fun fmt(m: Int) = "%02d:%02d".format((m / 60) % 24, m % 60)
 
     fun write(blocks: List<Block>, out: OutputStream) {
         val doc = PdfDocument()
-        val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create())
-        draw(page.canvas, blocks)
-        doc.finishPage(page)
+        for (i in 1..NUM_PAGES) {
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, i).create())
+            if (i == 1) draw(page.canvas, blocks) else drawAdvice(page.canvas)
+            doc.finishPage(page)
+        }
         doc.writeTo(out)
         doc.close()
+    }
+
+    private fun drawAdvice(c: Canvas) {
+        c.drawColor(Color.WHITE)
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1A1C1E"); textSize = 18f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#5C6470"); textSize = 10f }
+        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1A1C1E"); textSize = 12f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2B2F33"); textSize = 10.5f }
+        val swatch = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        c.drawText("Focus — how to use this timetable", 24f, 34f, titlePaint)
+        c.drawText("One colour per kind of time. Colour first, clock second. No streak, no catch-up, no shame.", 24f, 50f, subPaint)
+
+        c.drawText("What each colour means", 24f, 78f, headPaint)
+        var y = 96f
+        ADVICE.forEach { (label, text) ->
+            val kind = LEGEND_KINDS.firstOrNull { NowLogic.kindLabel(it).equals(label.substringBefore(" /"), ignoreCase = true) }
+                ?: LEGEND_KINDS.firstOrNull { label.startsWith(NowLogic.kindLabel(it)) }
+            if (kind != null) {
+                swatch.color = NowLogic.colorInt(kind)
+                c.drawRoundRect(RectF(24f, y - 8f, 40f, y + 2f), 3f, 3f, swatch)
+            }
+            c.drawText(label, 48f, y, headPaint)
+            c.drawText(text, 160f, y, bodyPaint)
+            y += 20f
+        }
+
+        c.drawText("If it all falls apart", 24f, y + 16f, headPaint)
+        y += 34f
+        STEPS.forEachIndexed { i, s ->
+            c.drawText("${i + 1}.", 24f, y, bodyPaint)
+            c.drawText(s, 40f, y, bodyPaint)
+            y += 18f
+        }
+
+        c.drawText("Copy of the plan stays in Focus: the Now screen always shows the colour you are in.", 24f, PAGE_H - 22f, subPaint)
     }
 
     private fun draw(c: Canvas, blocks: List<Block>) {
@@ -88,7 +151,7 @@ object TimetablePdf {
 
         // Header & legend
         c.drawText("Focus — 7-Day Timetable", 24f, 30f, titlePaint)
-        c.drawText("Open to the current time · Start with 2 minutes · No shame", 24f, 45f, subPaint)
+        c.drawText("Colour first · Open to the current time · Start with 2 minutes · No shame", 24f, 45f, subPaint)
 
         var lx = 420f
         LEGEND_KINDS.forEach { kind ->

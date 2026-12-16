@@ -30,6 +30,7 @@ object Poses {
         Mood.CELEBRATING -> Pose(Eyes.HAPPY_ARCS, breathPeriodMs = 1_200, bounce = true, blinkEveryMs = null, sparkles = true)
         Mood.STRETCHING -> Pose(Eyes.HAPPY_ARCS, breathPeriodMs = 3_200, bounce = false, blinkEveryMs = null, headTiltDeg = -6f)
         Mood.CURIOUS -> Pose(Eyes.WIDE, breathPeriodMs = 3_000, bounce = false, blinkEveryMs = 4_000, headTiltDeg = 8f)
+        Mood.RESTING -> Pose(Eyes.HAPPY_ARCS, breathPeriodMs = 3_400, bounce = false, blinkEveryMs = null, sparkles = true)
     }
 
     /** Mode-aware pose: Low-Stim slows breathing and removes bounce/blink/sparkles. */

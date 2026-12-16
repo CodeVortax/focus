@@ -518,6 +518,7 @@ fun MusicScreen(store: Store, onBack: () -> Unit) {
             title = { Text(tr("Song info")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    InfoRow(tr("What is playing"), s.title + " — " + s.artist)
                     InfoRow(tr("File name"), s.fileName)
                     InfoRow(tr("Location"), s.folder)
                     InfoRow(tr("Title"), s.title)
@@ -527,7 +528,9 @@ fun MusicScreen(store: Store, onBack: () -> Unit) {
                     if (s.track > 0) InfoRow(tr("Track number"), s.track.toString())
                     if (s.year > 0) InfoRow(tr("Year"), s.year.toString())
                     InfoRow(tr("Size"), "%.1f MB".format(s.size / 1048576.0))
-                    InfoRow(tr("Format"), s.mime)
+                    InfoRow(tr("Format"), s.format)
+                    if (s.quality.isNotEmpty()) InfoRow(tr("Quality"), s.quality)
+                    InfoRow(tr("Type"), s.mime)
                 }
             },
             confirmButton = { TextButton(onClick = { infoOf = null }) { Text(tr("Done")) } }
@@ -909,6 +912,18 @@ private fun NowPage(
             current?.let { it.album + if (it.track > 0) "  -  " + it.track else "" } ?: "",
             color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium
         )
+        // exactly what the player has loaded: format, quality, and where you are
+        if (current != null) {
+            val queue = Music.player?.let { p -> if (p.mediaItemCount > 1) trf("%d of %d · %s", p.currentMediaItemIndex + 1, p.mediaItemCount, tr("in queue")) else "" } ?: ""
+            Text(
+                listOfNotNull(
+                    current.format,
+                    current.quality.takeIf { it.isNotEmpty() },
+                    queue.takeIf { it.isNotEmpty() },
+                ).joinToString("  ·  "),
+                color = dim.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium
+            )
+        }
         if (current == null) TextButton(onClick = onLibrary) { Text(tr("Pick something to play")) }
 
         Spacer(Modifier.height(10.dp))

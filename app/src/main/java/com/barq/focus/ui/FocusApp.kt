@@ -215,7 +215,7 @@ fun FocusApp() {
                         "events" -> EventsScreen(back)
                         "launcher" -> LauncherScreen(store, back)
                         "theme" -> ThemeScreen(store, back)
-                        "setup" -> SetupScreen(store, back, onTour = { push("welcome") })
+                        "setup" -> SetupScreen(store, back, onTour = { push("welcome") }, onTimetable = { push("schedule") })
                         "welcome" -> OnboardingScreen(store) {
                             reset("home")
                             if (store.adhdMode) push("now")

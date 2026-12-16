@@ -102,7 +102,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
+fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}, onTimetable: () -> Unit = {}) {
     val ctx = LocalContext.current
     var rev by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { rev++; onPauseOrDispose {} }
@@ -478,7 +478,63 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
                         onSelectAnimal = { animal = it; store.companionAnimalName = it.name },
                         onSelectMode = { mode = it; store.companionModeName = it.name },
                     )
+                    var sizeDp by remember { mutableIntStateOf(store.companionSizeDp) }
+                    Text(tr("Pet size (small keeps the text readable)"), style = MaterialTheme.typography.bodyMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(40, 48, 64, 80, 96).forEach { s ->
+                            FilterChip(selected = sizeDp == s, onClick = { sizeDp = s; store.companionSizeDp = s }, label = { Text("$s") })
+                        }
+                    }
+                    // live preview, so the size choice is obvious before leaving the screen
+                    com.barq.focus.ui.FocusPet(
+                        state = com.barq.companion.core.CompanionState(
+                            animal = animal,
+                            mode = mode,
+                            mood = if (mode == com.barq.companion.core.CompanionMode.COZY_BREAK) com.barq.companion.core.Mood.SLEEPY else com.barq.companion.core.Mood.WORKING,
+                        ),
+                        sizeDp = sizeDp,
+                        prop = if (store.companionLaptop) com.barq.companion.core.Prop.LAPTOP else com.barq.companion.core.Prop.NONE,
+                    )
+                    var laptop by remember { mutableStateOf(store.companionLaptop) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("Works at a laptop"))
+                            Text(tr("During study and class blocks it types along beside you instead of holding a book."), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = laptop, onCheckedChange = { laptop = it; store.companionLaptop = it })
+                    }
                 }
+                var gateOn by remember { mutableStateOf(store.gateOn) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Timetable card on Now"))
+                        Text(tr("The colour of the block you are in, how long is left, and what comes next."), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = gateOn, onCheckedChange = { gateOn = it; store.gateOn = it })
+                }
+                var minimal by remember { mutableStateOf(store.nowMinimal) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Quiet Now screen"))
+                        Text(tr("Only the current block and the pet. Hide needs, reminders and switches."), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = minimal, onCheckedChange = { minimal = it; store.nowMinimal = it })
+                }
+                var waterMin by remember { mutableIntStateOf(store.remindWaterMin) }
+                Text(tr("Water nudge every (minutes, 0 = off)"), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 30, 50, 90).forEach { m ->
+                        FilterChip(selected = waterMin == m, onClick = { waterMin = m; store.remindWaterMin = m }, label = { Text(if (m == 0) tr("Off") else "$m") })
+                    }
+                }
+                var stretchMin by remember { mutableIntStateOf(store.remindStretchMin) }
+                Text(tr("Stretch nudge after (minutes of study, 0 = off)"), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 30, 45, 60).forEach { m ->
+                        FilterChip(selected = stretchMin == m, onClick = { stretchMin = m; store.remindStretchMin = m }, label = { Text(if (m == 0) tr("Off") else "$m") })
+                    }
+                }
+                OutlinedButton(onClick = onTimetable) { Text(tr("Open my timetable")) }
                 var on by remember { mutableStateOf(store.supportOn) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("Show kind lines"), Modifier.weight(1f))

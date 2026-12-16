@@ -50,9 +50,11 @@ import com.barq.focus.data.Config
 import com.barq.focus.data.NowLogic
 import com.barq.focus.data.PlannerLogic
 import com.barq.focus.data.Store
+import com.barq.focus.data.TimetableBrain
 import com.barq.focus.data.TimetablePdf
 import com.barq.focus.data.tr
 import com.barq.focus.data.trf
+import com.barq.focus.data.weekTemplate
 
 private fun parse(s: String): Int? {
     val p = s.trim().split(":")
@@ -69,11 +71,16 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
     val ctx = LocalContext.current
     var blocks by remember { mutableStateOf(store.blocks()) }
     var showAdd by remember { mutableStateOf(false) }
+    var confirmTemplate by remember { mutableStateOf(false) }
+    val nowMin = remember { java.time.LocalTime.now().let { it.hour * 60 + it.minute } }
+    val todayIso = remember { PlannerLogic.todayIso(startHour = store.dayStartHour) }
+    val dow = remember(todayIso) { PlannerLogic.dowBit(todayIso) }
+    val gateNow = TimetableBrain.currentOf(blocks, nowMin, todayIso, dow)
     val pdfExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) {
             try {
                 ctx.contentResolver.openOutputStream(uri)?.use { TimetablePdf.write(blocks, it) }
-                Toast.makeText(ctx, tr("Timetable PDF saved."), Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, tr("Timetable PDF saved. Print it and put it where you can see it."), Toast.LENGTH_LONG).show()
             } catch (_: Exception) {
                 Toast.makeText(ctx, tr("Could not save PDF."), Toast.LENGTH_SHORT).show()
             }
@@ -83,7 +90,7 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(tr("Not-free blocks")) },
+                title = { Text(tr("Timetable")) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     TextButton(enabled = blocks.isNotEmpty(), onClick = { pdfExport.launch("focus-timetable.pdf") }) {
@@ -96,13 +103,32 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
     ) { pad ->
         LazyColumn(Modifier.padding(pad).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
+                // the day in one coloured strip: where you are now, and what is left
+                DayStrip(blocks = blocks, nowMin = nowMin, todayIso = todayIso, dowBit = dow)
+            }
+            item {
                 Text(
-                    trf("Repeats daily or on selected days. A plain block only slows the gate (%d s). A locked block blocks every app except the ones you allow.", Config.BLOCK_DELAY_SECONDS),
+                    tr("Repeats daily or on selected days. A plain block only slows the gate (%d s). A locked block blocks every app except the ones you allow.", Config.BLOCK_DELAY_SECONDS),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
-            if (blocks.isEmpty()) item { Text(tr("No blocks yet.")) }
-            items(blocks, key = { it.id }) { b ->
+            if (gateNow != null) {
+                item {
+                    Text(
+                        trf("You are in: %s · %s left", gateNow.name, TimetableBrain.durationText(NowLogic.minutesLeft(gateNow, nowMin))),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+            }
+            if (blocks.isEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(tr("No blocks yet. Start from a whole week: course, study, screen-free, phone, other, sleep. Change the times and the names to yours."))
+                        Button(onClick = { confirmTemplate = true }) { Text(tr("Start from a week template")) }
+                    }
+                }
+            }
+            items(blocks.sortedBy { it.startMin }, key = { it.id }) { b ->
                 Card(Modifier.fillMaxWidth()) {
                     val bKind = NowLogic.kindOf(b)
                     Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -128,6 +154,23 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (confirmTemplate) {
+        AlertDialog(
+            onDismissRequest = { confirmTemplate = false },
+            title = { Text(tr("A whole week")) },
+            text = { Text(tr("Adds six blocks for every day, in the colours the PDF explains. Nothing is locked, and you can delete or move any of them.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    blocks = blocks + weekTemplate()
+                    store.saveBlocks(blocks)
+                    com.barq.focus.service.PreEventNudger.rescheduleAsync(ctx)
+                    confirmTemplate = false
+                }) { Text(tr("Add them")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmTemplate = false }) { Text(tr("Cancel")) } }
+        )
     }
 
     if (showAdd) {

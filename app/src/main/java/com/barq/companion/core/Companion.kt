@@ -10,6 +10,8 @@ enum class Mood {
     CELEBRATING,
     STRETCHING,
     CURIOUS,
+    /** Sipped / rested in answer to a gentle reminder: a short, pleased moment. */
+    RESTING,
 }
 
 /** Everything the app can tell the companion. Time is passed separately, so the brain stays pure. */
@@ -19,6 +21,12 @@ sealed interface Event {
 
     /** A study or work block started. The companion works beside you, quietly. */
     data object WorkStarted : Event
+
+    /** A gentle reminder arrived (water, stretch, eyes, timetable). Answered with [ReminderDone] or just fades. */
+    data class Reminded(val reminder: Reminder) : Event
+
+    /** The person did the reminded thing. */
+    data class ReminderDone(val reminder: Reminder) : Event
 
     /** The block was stopped or paused. */
     data object WorkStopped : Event
@@ -65,6 +73,8 @@ data class CompanionState(
     val pets: Int = 0,
     /** Soft count of celebrated blocks or checked needs; never lost, never a streak. */
     val hearts: Int = 0,
+    /** A harmless lifetime count of sips/rests answered. Never shown as a streak. */
+    val rests: Int = 0,
 )
 
 data class BrainConfig(
@@ -72,6 +82,7 @@ data class BrainConfig(
     val celebrateMs: Long = 5_000,
     val stretchMs: Long = 4_000,
     val curiousMs: Long = 2_500,
+    val restingMs: Long = 4_000,
     /** Falls asleep after this long with no activity (and not working). */
     val sleepAfterMs: Long = 300_000,
 )
@@ -121,6 +132,17 @@ class CompanionBrain(private val config: BrainConfig = BrainConfig()) {
             moodSinceMs = nowMs,
             lastActivityMs = nowMs,
         )
+        is Event.Reminded -> s.copy(
+            mood = if (s.mood == Mood.SLEEPING) Mood.CURIOUS else s.mood,
+            moodSinceMs = if (s.mood == Mood.SLEEPING) nowMs else s.moodSinceMs,
+            lastActivityMs = nowMs,
+        )
+        is Event.ReminderDone -> s.copy(
+            mood = Mood.RESTING,
+            moodSinceMs = nowMs,
+            lastActivityMs = nowMs,
+            rests = s.rests + 1,
+        )
         Event.NeedChecked -> s.copy(
             mood = Mood.HAPPY,
             moodSinceMs = nowMs,
@@ -147,7 +169,7 @@ class CompanionBrain(private val config: BrainConfig = BrainConfig()) {
         if (s.mood == m) s else s.copy(mood = m, moodSinceMs = nowMs)
 
     private fun isTransient(mood: Mood): Boolean =
-        mood == Mood.HAPPY || mood == Mood.CELEBRATING || mood == Mood.STRETCHING || mood == Mood.CURIOUS
+        mood == Mood.HAPPY || mood == Mood.CELEBRATING || mood == Mood.STRETCHING || mood == Mood.CURIOUS || mood == Mood.RESTING
 
     /** After a flag changed: switch to the base mood, unless a short moment is still playing. */
     private fun settle(s: CompanionState, nowMs: Long): CompanionState =
@@ -160,6 +182,7 @@ class CompanionBrain(private val config: BrainConfig = BrainConfig()) {
             Mood.CELEBRATING -> if (age >= config.celebrateMs) setMood(s, base(s), nowMs) else s
             Mood.STRETCHING -> if (age >= config.stretchMs) setMood(s, base(s), nowMs) else s
             Mood.CURIOUS -> if (age >= config.curiousMs) setMood(s, base(s), nowMs) else s
+            Mood.RESTING -> if (age >= config.restingMs) setMood(s, base(s), nowMs) else s
             Mood.IDLE, Mood.SLEEPY ->
                 if (!s.working && nowMs - s.lastActivityMs >= config.sleepAfterMs) setMood(s, Mood.SLEEPING, nowMs) else s
             Mood.WORKING, Mood.SLEEPING -> s
