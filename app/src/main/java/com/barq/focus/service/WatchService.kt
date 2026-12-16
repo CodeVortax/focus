@@ -68,6 +68,7 @@ class WatchService : Service() {
     private val clock = ClockGuard()
     private var permShown = false
     private val seenAtLast = HashSet<String>()
+    private val activeResumed = HashMap<String, Long>()
     private var tick = 0
     private var deadSince = 0L
     private var nullSince = 0L
@@ -222,9 +223,21 @@ class WatchService : Service() {
 
     private fun onEvent(pkg: String, type: Int, ts: Long) {
         when (type) {
-            1 -> setFg(pkg, ts)                       // ACTIVITY_RESUMED
-            2 -> if (pkg == fg) setFg(null, ts)       // ACTIVITY_PAUSED
-            16, 17 -> setFg(null, ts)                 // SCREEN_NON_INTERACTIVE, KEYGUARD_SHOWN
+            UsageEvents.Event.ACTIVITY_RESUMED -> {
+                if (pkg.isNotBlank()) activeResumed[pkg] = ts
+                setFg(pkg, ts)
+            }
+            UsageEvents.Event.ACTIVITY_PAUSED -> {
+                activeResumed.remove(pkg)
+                if (pkg == fg) {
+                    val next = activeResumed.maxByOrNull { it.value }?.key
+                    setFg(next, ts)
+                }
+            }
+            16, 17 -> {
+                activeResumed.clear()
+                setFg(null, ts)                 // SCREEN_NON_INTERACTIVE, KEYGUARD_SHOWN
+            }
         }
     }
 
@@ -297,10 +310,13 @@ class WatchService : Service() {
         }
         if (!settling) {
             if (blocked) {
+                Shared.appGatePendingFor = null
                 val target = blockTarget!!
                 if (!overlay.showing && now > Shared.suppressUntil && (blockPass[target] ?: 0L) <= now) showBlock(lockBlock!!, target)
             } else {
                 if (overlay.showing && overlay.tag == "block") overlay.hide()
+                val needsAppGate = gtarget != null && (allowedUntil[gtarget] ?: 0L) <= now && now >= Shared.treatUntil
+                Shared.appGatePendingFor = if (needsAppGate) gtarget else null
                 if (gtarget == null) {
                     // The gate stays on the app until you choose something or press Leave. A passing blip (a keyboard, a
                     // system window, a transition) must not hide it, so only a sustained absence of the app does.
@@ -312,7 +328,7 @@ class WatchService : Service() {
                 } else if (overlay.showing && overlay.tag == "gate") {
                     gateAwaySince = 0L
                     if (gtarget != gateFor) { gateFor?.let { sessions.onAway(it, now, overlay.delayLeft) }; overlay.hide() }   // another gated app came to the front: gate that one instead
-                } else if (!overlay.showing && now > Shared.suppressUntil && (allowedUntil[gtarget] ?: 0L) <= now && now >= Shared.treatUntil) {
+                } else if (!overlay.showing && now > Shared.suppressUntil && needsAppGate) {
                     showGate(gtarget)
                 }
             }
@@ -512,6 +528,7 @@ class WatchService : Service() {
     }
 
     private fun grant(pkg: String, reason: String, minutes: Int) {
+        if (Shared.appGatePendingFor == pkg) Shared.appGatePendingFor = null
         sessions.onPassed(pkg, System.currentTimeMillis())
         allowedUntil[pkg] = System.currentTimeMillis() + minutes * 60_000L
         if (fgRow >= 0) db.setReason(fgRow, reason)

@@ -462,5 +462,5 @@ object ThemePresets {
         ),
     )
 
-    val DEFAULT: ThemeConfig get() = ALL.first()
+    val DEFAULT: ThemeConfig get() = ALL.firstOrNull { it.name == "Lavender" } ?: ALL.first()
 }

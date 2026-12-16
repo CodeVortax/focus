@@ -107,7 +107,7 @@ fun ThemeScreen(store: Store, onBack: () -> Unit) {
 
             Text(tr("Presets"), style = MaterialTheme.typography.titleMedium)
             Row(Modifier.clip(MaterialTheme.shapes.medium).clickable {
-                AppTheme.preview = null; AppTheme.saved = null; store.themeJson = ""; problems = emptyList()
+                AppTheme.preview = null; AppTheme.saved = null; store.themeJson = AppTheme.CLASSIC_SENTINEL; problems = emptyList()
             }.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = saved == null && pending == null, onClick = null)
                 Spacer(Modifier.width(12.dp))

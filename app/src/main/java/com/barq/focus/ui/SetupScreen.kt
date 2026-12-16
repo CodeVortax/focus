@@ -533,7 +533,34 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
                 }
             }
 
-            Group("look", Icons.Default.Palette, "Colour and theme", "App colour, light or dark") {
+            Group("look", Icons.Default.Palette, "Colour and theme", "Theme preset, app colour, light or dark") {
+                val activePreset = AppTheme.effective?.name
+                Text(tr("Theme"), fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.barq.focus.ui.theme.ThemePresets.ALL
+                        .sortedByDescending { it.name == "Lavender" }
+                        .forEach { preset ->
+                            FilterChip(
+                                selected = activePreset == preset.name,
+                                onClick = {
+                                    AppTheme.preview = null
+                                    AppTheme.saved = preset
+                                    store.themeJson = com.barq.focus.ui.theme.ThemeJson.toJson(preset)
+                                },
+                                label = { Text(preset.name, maxLines = 1, softWrap = false) }
+                            )
+                        }
+                    FilterChip(
+                        selected = activePreset == null,
+                        onClick = {
+                            AppTheme.preview = null
+                            AppTheme.saved = null
+                            store.themeJson = AppTheme.CLASSIC_SENTINEL
+                        },
+                        label = { Text(tr("Classic"), maxLines = 1, softWrap = false) }
+                    )
+                }
+
                 var showCustomAccent by remember { mutableStateOf(false) }
                 var hexInput by remember(showCustomAccent) {
                     mutableStateOf(

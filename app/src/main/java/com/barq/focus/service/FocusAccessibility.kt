@@ -217,9 +217,10 @@ class FocusAccessibility : AccessibilityService() {
                     // refreshes lastFoundAt while the gate is up. Without this the session timed out after 4 s, the gate was
                     // taken down, the video resumed, was found again, and the gate came back: the Shorts flicker.
                     // While the gate covers the app, being in front is the proof the feed is still there.
-                    if (ov.showing && ov.tag == "shorts" && coveredByGate()) lastFoundAt = now
+                    if (ov.showing && (ov.tag == "shorts" || ov.tag == "gate") && coveredByGate()) lastFoundAt = now
+                    val appGateBlocking = Shared.appGatePendingFor == shortsPkg || (ov.showing && ov.tag == "gate")
                     if (now - lastFoundAt > 4000L || (Shared.watchAlive && Shared.fg != null && Shared.fg != shortsPkg && shortsPkg !in visiblePackages())) endShorts()
-                    else if (shortsGateDue(now) && now > Shared.suppressUntil && !ov.showing) showShortsOverlay()
+                    else if (!appGateBlocking && shortsGateDue(now) && now > Shared.suppressUntil && !ov.showing) showShortsOverlay()
                     // keep the baseline fresh while nothing moves, so autoplay or a like is not mistaken for a swipe
                     if (inShorts && !burstPending && now - lastScrollAt > 800L) {
                         shortsPkg?.let { p -> rootFor(p)?.let { r -> lastFp = ShortsDetector.fingerprint(r) } }
