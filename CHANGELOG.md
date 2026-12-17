@@ -7,15 +7,28 @@ Versions follow `versionName` in `app/build.gradle.kts`. All releases are betas.
 Focus is taking another turn: it is being reshaped for ADHD. The author was told by a therapist that they have an ADHD pattern, which explains why a reward-and-gate app, built around what other people say works, did not help much. See [The ADHD direction](docs/ideas/adhd-direction.md).
 
 ### Added
-- **Now screen** (`NowScreen`, `NowLogic`): one calm screen with the Not-free block you are in right now, in a full-screen colour, the minutes left (correct across midnight) and the next block today. Opened from a new **Now** button on Home, or with `go = "now"`. No new setup: it reads the blocks you already have. See [Now screen](docs/guides/now-screen.md).
-- **Low-energy mode** on the Now screen: a switch that adds "Just start. Two minutes is enough. You are allowed to stop after that."
-- **Block colours by name**: sleep (indigo), screen-free (teal), courses (blue), study (green), other activity (purple), free time for the phone (orange), anything else (grey). English and Arabic words are recognised.
-- **Translations** for the new strings in Arabic, Russian, German and French.
-- **Docs**: a new section in the README (English and Arabic) explaining the new direction, a Now screen guide, and `docs/ideas/adhd-direction.md` with the design rules and what is planned next (7-day colour PDF timetable, choosing a block's kind from a list, soft defaults, a shorter first run).
-- `NowLogicTest` (unit tests for the Now screen logic).
+- **The gate: "what time is it for?"** (`Timetable.kt` → `TimetableBrain`, `GateCard`). One card answers the question the therapist's timetable answers: the colour of the block you are in, the minutes left, what is coming up, and the rest of the day as colour ticks. When nothing is planned it says **Free time. Nothing else planned.** and nothing else, so free time is never something you have to earn. Tapping it opens the timetable.
+  - `TimetableBrain.currentOf / nextOf / restOfDay / lineFor / nudgeFor` — pure, unit-tested (`TimetableBrainTest`). Overlapping blocks pick the one you walked into; sleep that crosses midnight is handled; "next" wraps to tomorrow.
+  - `GateNotifier`: one quiet notification when the timetable moves to a new block (never stacked, never repeated), so after a sudden event you can find your place again. Toggle in Settings → Study companion.
+  - **Start from the colour**: if a subject's name matches the block you are in, the Now screen offers *Start <subject>* with one tap — from "this is the colour" to a running timer.
+- **Day strip** (`DayStrip`): today as one 24-hour bar in block colours with a "now" marker, at the top of the Timetable screen.
+- **Week template** (`weekTemplate()`): six starter blocks (sleep, course, study, screen-free, phone free time, other activity), one of each colour, added with one tap when the timetable is empty. Nothing is locked.
+- **Timetable PDF, second page**: the export now carries the advice — what each colour means, and what to do when it falls apart ("find the colour of the clock, not the day", "jump straight in, you do not have to catch up", "low energy: the first 2 minutes only", "missed a block? nothing is lost").
+- **Gentle reminders** (`Reminders.kt` → `ReminderBrain`, `FocusPet`): water and stretch nudges that respect sleep hours (silent 23:00–07:00), never repeat after you answer, and never fail you. On the Now screen they come from the pet and as three chips (Water, Stretch, Eyes rest). Intervals in Settings (Off/30/50/90 and Off/30/45/60).
+- **A pet with things to do** (`Prop`, `drawLaptop`, `drawWater`, `drawPhoneReminder`): it types at a small laptop during study and class blocks, holds a glass of water when you drank, and holds a phone with a bell for timetable reminders. New `Mood.RESTING` and the `Reminded` / `ReminderDone` events, with a soft `rests` counter (never a streak).
+- **Pet size**: 32–120 dp, default **48 dp** so the pet never pushes the timetable text off the screen. Below 96 px the drawing simplifies itself (no whiskers, tails, tiny highlights) so it still reads at small sizes.
+- **Quiet Now screen**: a toggle that leaves only the current block and the pet, hiding needs, reminders and switches.
+- **Study launcher redesign** (`LauncherActivity`): the background is tinted by the colour of the block you are in; the pet sits under the clock; the gate card is one tap from the launcher; a **quick-actions row** (Now, Notes, Music, Timetable) above the dock.
+- **Music: more formats and real "what is playing"** (`MusicLibrary`, `MusicScreen`): the library now includes every audio file the phone knows (`.amr`, `.wav`, `.flac`, `.opus`, `.ogg`, `.m4a`, voice notes), not only files the phone labelled as music. Untagged files show their file name instead of "Unknown". The now-playing page and Song info show **format**, **quality** (sample rate, mono/stereo) and **position in the queue**. Song info has exact file name, folder, size and type.
+
+### Changed
+- `NowScreen` rewritten around the gate: smaller header text, the pet in the corner, the gate card, then (unless Quiet) the pet line, reminder chips, basic needs and low-energy switch. The Now screen no longer scolds: an unscheduled moment says "Free time".
+- The Timetable screen is now called **Timetable** (was "Not-free blocks") and lists blocks in time order with today's strip.
+- Companion card in `compose` is 56 dp by default.
+- Version in `app/build.gradle.kts` stays `0.36.0-beta` (code 55) on purpose: **Signed Release & Auto Bump** raises it to `0.37.0-beta` (code 56) on `main` and uses `56.txt` as the release notes.
 
 ### Release
-- Release notes for the CI release are in `fastlane/metadata/android/en-US/changelogs/56.txt`. The version in `app/build.gradle.kts` is left at `0.36.0-beta` (code 55) on purpose: **Signed Release & Auto Bump** raises it to `0.37.0-beta` (code 56) when this lands on `main`, and picks up `56.txt` as the release notes.
+- Debug builds are published automatically as a **prerelease** (`debug-build-<versionCode>`) on every push, so the newest APK can be downloaded straight to the phone without signing secrets.
 
 ## 0.33.0-beta (version code 52)
 

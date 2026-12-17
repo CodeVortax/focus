@@ -847,6 +847,18 @@ class Store(ctx: Context) {
         get() = p.getBoolean("now_minimal", false)
         set(v) { p.edit().putBoolean("now_minimal", v).apply() }
 
+    /** The block the gate last announced, so one block produces exactly one "colour changed" notification. */
+    var gateLastBlockId: Long
+        get() = p.getLong("gate_last_block", 0L)
+        set(v) { p.edit().putLong("gate_last_block", v).apply() }
+    var gateLastDay: String
+        get() = p.getString("gate_last_day", "") ?: ""
+        set(v) { p.edit().putString("gate_last_day", v).apply() }
+    /** Say something when the timetable moves to a new colour. */
+    var gateNotify: Boolean
+        get() = p.getBoolean("gate_notify", true)
+        set(v) { p.edit().putBoolean("gate_notify", v).apply() }
+
     // ---- hidden developer options (tap the version 7 times) ----
     var devOptions: Boolean
         get() = p.getBoolean("dev_options", false)

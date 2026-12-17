@@ -1,6 +1,10 @@
-- New Now screen: the block you are in right now, in its own colour, with the time left and what is next
-- Low-energy mode on the Now screen: "Just start. Two minutes is enough."
-- Colours follow the block's name: courses, study, screen-free, phone time, other activity, sleep
-- Now button on Home
-- Arabic, Russian, German and French for the new screen
-- Docs: why Focus is taking another turn (built for ADHD) and what comes next
+- The gate: one card says what time it is for (colour, minutes left, what is next). Free time is said out loud, guilt-free.
+- A quiet note when the timetable moves to the next colour, so you can find your place after a sudden change
+- Start the matching subject with one tap from the Now screen
+- Today's 24-hour colour strip, and a one-tap week template (sleep, course, study, screen-free, phone, other)
+- Timetable PDF now has a second page: what each colour means and what to do when it falls apart
+- The pet is smaller (48 dp) and has things to do: typing at a laptop, holding a glass of water, a phone reminder
+- Gentle water and stretch reminders that stay quiet at night and never fail you
+- Quiet Now screen: only the current block and the pet
+- Launcher: background follows the block colour, the pet under the clock, the gate, and quick actions (Now, Notes, Music, Timetable)
+- Music: .amr, .wav, .flac, .opus, .ogg and voice notes now show up; now playing shows format, quality and queue position

@@ -520,6 +520,18 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}, onTim
                     }
                     Switch(checked = minimal, onCheckedChange = { minimal = it; store.nowMinimal = it })
                 }
+                var gateNotify by remember { mutableStateOf(store.gateNotify) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Say when the colour changes"))
+                        Text(tr("One quiet notification when the timetable moves to the next block, so you can find your place again."), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = gateNotify, onCheckedChange = {
+                        gateNotify = it
+                        store.gateNotify = it
+                        if (!it) com.barq.focus.service.GateNotifier.cancel(ctx)
+                    })
+                }
                 var waterMin by remember { mutableIntStateOf(store.remindWaterMin) }
                 Text(tr("Water nudge every (minutes, 0 = off)"), style = MaterialTheme.typography.bodyMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

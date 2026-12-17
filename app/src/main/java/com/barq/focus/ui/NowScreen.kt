@@ -135,6 +135,22 @@ fun NowScreen(store: Store, onBack: () -> Unit, onOpenBlocks: () -> Unit) {
     // Gentle nudges: at most one every couple of minutes, never during sleep, never repeated after you answer.
     var pendingReminder by remember { mutableStateOf<com.barq.focus.data.GentleReminder?>(null) }
     val workingSince = remember { if (current != null) System.currentTimeMillis() else 0L }
+
+    // The colour just changed while you were here: say it once, softly, and tell the pet it is work time.
+    var lastGateId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(current?.id) {
+        val id = current?.id
+        val previous = lastGateId
+        lastGateId = id
+        if (previous != null && previous != id) {
+            companionState = brain.reduce(
+                companionState,
+                if (id != null) CompanionEvent.WorkStarted else CompanionEvent.WorkStopped,
+                System.currentTimeMillis(),
+            )
+            if (current != null) Toast.makeText(ctx, trf("Now: %s", current.name), Toast.LENGTH_SHORT).show()
+        }
+    }
     LaunchedEffect(companionOn, tick) {
         if (!companionOn) return@LaunchedEffect
         val nowMs = System.currentTimeMillis()
@@ -314,6 +330,23 @@ fun NowScreen(store: Store, onBack: () -> Unit, onOpenBlocks: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SoftPill(tr("Park thought"), ink, ink.copy(alpha = 0.14f), { showPark = true })
                 SoftPill(tr("Timetable"), ink, ink.copy(alpha = 0.14f), onOpenBlocks)
+                // one tap from "this is the colour" to a running timer on the matching subject
+                val match = remember(current?.name, blocks.size) {
+                    val wanted = current?.name?.trim()?.lowercase() ?: return@remember null
+                    store.cards().firstOrNull {
+                        it.type == com.barq.focus.data.CardType.STUDY &&
+                            (it.title.trim().lowercase() == wanted || wanted.contains(it.title.trim().lowercase()))
+                    }
+                }
+                if (match != null && store.activeCardId == -1L) {
+                    SoftPill(trf("Start %s", match.title), ink, ink.copy(alpha = 0.22f), {
+                        store.startActive(match.id, System.currentTimeMillis() + match.minutes * 60_000L)
+                        com.barq.focus.service.TimerAlarm.reschedule(ctx, store)
+                        com.barq.focus.service.Notifier.syncTimer(ctx, store)
+                        com.barq.focus.service.FocusWidgets.refresh(ctx, true)
+                        Toast.makeText(ctx, trf("Timer running: %s", match.title), Toast.LENGTH_SHORT).show()
+                    })
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
