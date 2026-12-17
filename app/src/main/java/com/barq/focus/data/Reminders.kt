@@ -19,8 +19,10 @@
 
 package com.barq.focus.data
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /** One gentle reminder, as plain data. The UI turns it into words and the pet answers it with a gesture. */
 enum class GentleReminder { WATER, STRETCH, EYES_REST, TIMETABLE }

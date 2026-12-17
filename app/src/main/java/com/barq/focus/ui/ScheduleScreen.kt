@@ -108,7 +108,7 @@ fun ScheduleScreen(store: Store, onBack: () -> Unit) {
             }
             item {
                 Text(
-                    tr("Repeats daily or on selected days. A plain block only slows the gate (%d s). A locked block blocks every app except the ones you allow.", Config.BLOCK_DELAY_SECONDS),
+                    trf("Repeats daily or on selected days. A plain block only slows the gate (%d s). A locked block blocks every app except the ones you allow.", Config.BLOCK_DELAY_SECONDS),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }

@@ -62,12 +62,16 @@ object MusicLibrary {
     fun load(ctx: Context): List<Song> {
         val out = ArrayList<Song>()
         val a = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        // "samplerate" and "channel_count" are real audio columns but not exposed as constants on every API level,
+        // so they are named as plain strings and read by index-or-name.
+        val colSample = "samplerate"
+        val colChannels = "channel_count"
         val proj = arrayOf(
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.TRACK, MediaStore.Audio.Media.YEAR, MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.DATA,
-            MediaStore.Audio.Media.SAMPLERATE,
+            colSample,
         )
         // AMR, WAV, FLAC, Opus, OGG, M4A, MP3... all of them are "music" here unless the phone says otherwise, so a
         // recording or an .amr voice memo still shows up and still plays instead of silently missing from the list.
@@ -78,7 +82,7 @@ object MusicLibrary {
                 a, proj, where, null,
                 "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
             )?.use { c ->
-                val chIdx = c.getColumnIndex(MediaStore.Audio.Media.CHANNEL_COUNT)
+                val chIdx = c.getColumnIndex("channel_count")
                 while (c.moveToNext()) {
                     val data = c.getString(11) ?: ""
                     val name = c.getString(8) ?: ""
