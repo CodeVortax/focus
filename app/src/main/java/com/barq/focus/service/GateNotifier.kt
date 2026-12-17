@@ -26,7 +26,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.barq.focus.MainActivity
-import com.barq.focus.data.BlockKindimport com.barq.focus.data.NowLogic
+import com.barq.focus.data.BlockKind
+import com.barq.focus.data.NowLogic
 import com.barq.focus.data.Store
 import com.barq.focus.data.TimetableBrain
 import com.barq.focus.data.tr
