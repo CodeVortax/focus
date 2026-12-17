@@ -82,5 +82,10 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         Perms.ensureService(this)
         com.barq.focus.service.Reminders.rescheduleAll(this)
+        // the timetable moved while you were away: one quiet line so you can find your place again
+        runCatching {
+            val s = com.barq.focus.data.Store(this)
+            if (s.gateNotify) com.barq.focus.service.GateNotifier.sync(this, s)
+        }
     }
 }

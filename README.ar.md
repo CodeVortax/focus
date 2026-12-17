@@ -29,6 +29,14 @@
 
 كل شيء يعمل على هاتفك. لا حساب ولا خادم، ولا صلاحية إنترنت في ملف المانيفست.
 
+## اتجاه جديد: فوكس لمن لديهم ADHD
+
+بُني فوكس في البداية كنظام مكافآت: أنجز عملك ثم أنفق ما كسبته. صُمّم من الخارج، حول ما يقوله الناس إنه يفيد في الدراسة وعادات الهاتف.
+
+أخبر معالجٌ نفسي صاحبَ التطبيق لاحقًا بأن لديه نمطًا من اضطراب فرط الحركة وتشتت الانتباه (ADHD)، وهذا يفسّر لماذا لم يساعده التطبيق بقدر ما كان يجب. فالمكافآت والسلاسل والبوابات الصارمة تفترض دافعًا غير موجود في الأيام منخفضة الطاقة، وقد تضيف شعورًا بالخجل حين يسوء اليوم. لذلك يأخذ فوكس منعطفًا جديدًا: **من «اكسبها» إلى «أرني فقط ماذا أفعل الآن».**
+
+أولى الخطوات شاشة **الآن**: شاشة هادئة بلون الفترة الحالية، تعرض ما أنت فيه والوقت المتبقي والفترة التالية، مع **وضع الطاقة المنخفضة** الذي يختصر المهمة إلى «دقيقتان تكفيان». وهناك خطوات قادمة (تشغيل أول أهدأ، إعدادات أخف، جدول أسبوعي ملوّن قابل للتصدير). انظر [شاشة الآن](docs/guides/now-screen.md) و[اتجاه ADHD](docs/ideas/adhd-direction.md).
+
 ## المزايا
 
 ### الدراسة والتخطيط والمكافآت
@@ -140,6 +148,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | البناء | [docs/guides/building.md](docs/guides/building.md) |
 | المظهر والثيم | [docs/guides/themes.md](docs/guides/themes.md) |
 | مشغّل الدراسة | [docs/guides/study-launcher.md](docs/guides/study-launcher.md) |
+| شاشة الآن | [docs/guides/now-screen.md](docs/guides/now-screen.md) |
+| اتجاه ADHD | [docs/ideas/adhd-direction.md](docs/ideas/adhd-direction.md) |
 | الأدوات | [docs/guides/widgets.md](docs/guides/widgets.md) |
 | شاشة الاستخدام | [docs/guides/usage-screen.md](docs/guides/usage-screen.md) |
 | الأوسمة والخبرة | [docs/guides/badges.md](docs/guides/badges.md) |

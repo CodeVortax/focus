@@ -14,7 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ThemeJsonTest {
-    private val base = ThemeJson.toJson(ThemePresets.DEFAULT)
+    private val base = ThemeJson.toJson(ThemePresets.ALL.first())
 
     private fun bad(text: String): List<String> = (ThemeJson.parse(text) as? ThemeParse.Bad)?.problems ?: emptyList()
     private fun ok(text: String) = ThemeJson.parse(text) is ThemeParse.Ok

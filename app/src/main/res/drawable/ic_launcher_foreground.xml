@@ -1,9 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Outer calm halo ring (safe zone 21..87) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38FFFFFF"
+        android:strokeWidth="2.6"
+        android:pathData="M54,25 A29,29 0 1,1 53.9,25 Z" />
+
+    <!-- Primary focal ring: open arc with rounded caps -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F0F9FF"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round"
+        android:pathData="M68,36.5 A22.5,22.5 0 1,0 75.5,58" />
+
+    <!-- Inner calm target ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#7DD3FC"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:pathData="M54,42 A12,12 0 1,1 42,54" />
+
+    <!-- Center focal core -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M60,18 L33,60 L50,60 L44,90 L79,46 L61,46 Z" />
+        android:pathData="M54,54m-4.8,0a4.8,4.8 0,1 1,9.6 0a4.8,4.8 0,1 1,-9.6 0" />
+
+    <!-- Focus spark at top-right gap -->
+    <path
+        android:fillColor="#FDE68A"
+        android:pathData="M71.5,29 L73.3,34.2 L78.5,36 L73.3,37.8 L71.5,43 L69.7,37.8 L64.5,36 L69.7,34.2 Z" />
 </vector>

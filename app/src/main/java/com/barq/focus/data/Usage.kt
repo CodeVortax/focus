@@ -19,11 +19,14 @@
 
 package com.barq.focus.data
 
+import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
+import android.os.Process
 import androidx.core.graphics.drawable.toBitmap
 import java.util.Calendar
 
@@ -51,7 +54,24 @@ object SysUsage {
         return s
     }
 
+    /** Checks PACKAGE_USAGE_STATS via AppOpsManager (adopted from AppUsageTracker). */
+    fun hasUsagePermission(ctx: Context): Boolean {
+        return try {
+            val aom = ctx.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                aom.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                aom.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun spans(ctx: Context, from: Long, to: Long): List<UsageSpan> {
+        if (!hasUsagePermission(ctx)) return emptyList()
         val usm = ctx.getSystemService(UsageStatsManager::class.java) ?: return emptyList()
         val evs = try { usm.queryEvents(from, to) } catch (_: Exception) { null } ?: return emptyList()
         val skip = skipped(ctx)
@@ -86,7 +106,10 @@ object SysUsage {
                 KEYGUARD_HIDDEN -> { locked = false; if (usable()) lastFg?.let { open[it] = e.timeStamp } }
             }
         }
-        open.forEach { (p, s) -> if (to > s) raw += UsageSpan(p, s, to) }
+        open.forEach { (p, s) ->
+            val dur = to - s
+            if (dur in 1L until 24 * 60 * 60 * 1000L) raw += UsageSpan(p, s, to)
+        }
         // activity A -> activity B inside one app is one visit, not two
         val out = ArrayList<UsageSpan>()
         for ((_, l) in raw.groupBy { it.pkg }) {

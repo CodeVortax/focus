@@ -1456,6 +1456,14 @@
     "watched": "gesehen",
     "work-day streak": "Arbeitstage-Serie",
     "x%s  ·  +%s min if done now  ·  %s": "x%s  ·  +%s Min., wenn jetzt erledigt  ·  %s",
-    "⚡ 5m": "⚡ 5m"
+    "⚡ 5m": "⚡ 5m",
+    "Right now": "Genau jetzt",
+    "%s to %s  ·  %d min left": "%s bis %s  ·  noch %d Min.",
+    "Next: %s at %s": "Als Nächstes: %s um %s",
+    "Low-energy mode": "Modus für wenig Energie",
+    "Just start. Two minutes is enough. You are allowed to stop after that.": "Fang einfach an. Zwei Minuten reichen. Danach darfst du aufhören.",
+    "Nothing is scheduled right now. Rest, or pick one small thing.": "Gerade ist nichts geplant. Ruh dich aus oder such dir eine Kleinigkeit.",
+    "No blocks yet": "Noch keine Blöcke",
+    "Add my blocks": "Meine Blöcke hinzufügen"
   }
 }

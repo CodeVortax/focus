@@ -29,6 +29,7 @@ Task-oriented pages for users and contributors.
 | [Building](guides/building.md) | Local build, Termux, CI |
 | [Look & theme](guides/themes.md) | Seven presets (including Neon OLED), live preview and JSON import/export |
 | [Study launcher](guides/study-launcher.md) | Optional Home app, allowed-apps Home gate and Study lock |
+| [Now screen](guides/now-screen.md) | The block you are in right now, in its own colour, with a Low-energy mode |
 | [Badges and XP](guides/badges.md) | Streaks, levels, all 46 badges (including 15 Honest Moments) |
 | [Projects and the piggy bank](guides/projects-and-piggy.md) | Timed project sessions, 7-day savings interest and Piggy Shields |
 | [Games](guides/games.md) | The 17 break games (including Calm Breathing) |
@@ -39,6 +40,13 @@ Task-oriented pages for users and contributors.
 | [First-run guide](guides/first-run.md) | The welcome tour |
 | [Usage screen](guides/usage-screen.md) | Week chart, donut, hourly strip, where the numbers come from |
 | [Focus Study Mate](guides/study-mate.md) | Optional separate AI companion (`com.barq.focus.ai`) |
+
+## Ideas and direction
+
+| Page | What it covers |
+|---|---|
+| [The ADHD direction](ideas/adhd-direction.md) | Why Focus is taking another turn, the design rules, and what comes next |
+| [Study Mate bridge](ideas/study-mate-bridge.md) | How Focus and Study Mate talk to each other |
 
 ## Project files
 

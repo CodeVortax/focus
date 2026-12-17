@@ -548,4 +548,12 @@ val AR_V30: Map<String, String> = mapOf(
     "Today's Plate (%d)" to "طبق اليوم (%d)",
     "Focus Plate (%d)" to "طبق التركيز (%d)",
     "No open study tasks for this day. Tap + or an open window below." to "لا توجد مهام دراسة مفتوحة لهذا اليوم. اضغط + أو أي نافذة مفتوحة أدناه.",
+    "Right now" to "الآن تحديدًا",
+    "%s to %s  ·  %d min left" to "%s إلى %s  ·  بقي %d دقيقة",
+    "Next: %s at %s" to "التالي: %s عند %s",
+    "Low-energy mode" to "وضع الطاقة المنخفضة",
+    "Just start. Two minutes is enough. You are allowed to stop after that." to "ابدأ فقط. دقيقتان تكفيان. يحق لك التوقف بعدها.",
+    "Nothing is scheduled right now. Rest, or pick one small thing." to "لا شيء مجدول الآن. ارتح، أو اختر شيئًا صغيرًا واحدًا.",
+    "No blocks yet" to "لا توجد فترات بعد",
+    "Add my blocks" to "أضف فتراتي",
 )

@@ -58,8 +58,8 @@ object AppTheme {
     /** 0 = follow the system, 1 = always light, 2 = always dark, 3 = pitch-black AMOLED. */
     var mode by androidx.compose.runtime.mutableIntStateOf(0)
 
-    /** The saved design theme (null = Focus's own look, with the accent and light/dark choices above). */
-    var saved by androidx.compose.runtime.mutableStateOf<ThemeConfig?>(null)
+    /** The saved design theme (null = Focus's classic look; defaults to Lavender on fresh install). */
+    var saved by androidx.compose.runtime.mutableStateOf<ThemeConfig?>(ThemePresets.DEFAULT)
 
     /** A theme being tried out before it is applied; it is never saved by itself. */
     var preview by androidx.compose.runtime.mutableStateOf<ThemeConfig?>(null)
@@ -69,8 +69,16 @@ object AppTheme {
     /** True when the pitch-black Neon OLED theme (or a theme with "Neon" in its name) is active. */
     val isNeonOled: Boolean get() = effective?.name?.contains("neon", ignoreCase = true) == true
 
-    /** Reads the saved theme from its JSON. A broken or unknown theme falls back to the default look rather than crashing. */
-    fun loadSaved(json: String) { saved = ThemeJson.parseOrNull(json) }
+    /** Reads the saved theme from its JSON. Empty = Lavender default; "__classic__" = Focus classic accent/dark. */
+    fun loadSaved(json: String) {
+        saved = when {
+            json == CLASSIC_SENTINEL -> null
+            json.isBlank() -> ThemePresets.DEFAULT
+            else -> ThemeJson.parseOrNull(json) ?: ThemePresets.DEFAULT
+        }
+    }
+
+    const val CLASSIC_SENTINEL = "__classic__"
 
     /** Shape of the task check: 0 circle, 1..6 triangle..octagon, 7 = mixed. */
     var checkShape by androidx.compose.runtime.mutableIntStateOf(0)

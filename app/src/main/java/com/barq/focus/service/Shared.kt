@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 object Shared {
     @Volatile var fg: String? = null
     @Volatile var inShorts = false
+    @Volatile var appGatePendingFor: String? = null
     @Volatile var suppressUntil = 0L   // don't pop an overlay until then (we're closing an app)
     @Volatile var watchAlive = false
     @Volatile var treatUntil = 0L      // a bought treat is good in EVERY gate (app gate and Shorts gate) until then

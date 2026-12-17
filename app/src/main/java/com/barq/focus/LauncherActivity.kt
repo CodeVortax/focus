@@ -258,6 +258,38 @@ private fun LauncherHome() {
     val dialerPkg = remember(rev) { Apps.resolve(ctx, "phone").firstOrNull() }
     val cameraPkg = remember(rev) { Apps.resolve(ctx, "camera").firstOrNull() }
 
+    // the gate: what time is it for? (colour first, clock second)
+    val blocks = remember(rev, now / 60_000) { store.blocks() }
+    val nowMin = remember(now / 60_000) { java.time.LocalTime.now().let { it.hour * 60 + it.minute } }
+    val todayIso = remember(rev, now / 60_000) { com.barq.focus.data.PlannerLogic.todayIso(startHour = store.dayStartHour) }
+    val dowBit = remember(todayIso) { com.barq.focus.data.PlannerLogic.dowBit(todayIso) }
+    val gateBlock = com.barq.focus.data.TimetableBrain.currentOf(blocks, nowMin, todayIso, dowBit)
+    val gateKind = gateBlock?.let { com.barq.focus.data.NowLogic.kindOf(it) } ?: com.barq.focus.data.BlockKind.UNKNOWN
+    val gateColor = Color(com.barq.focus.data.NowLogic.colorInt(gateKind))
+
+    // the pet, small, with what it is doing
+    val brain = remember { com.barq.companion.core.CompanionBrain() }
+    var petState by remember {
+        mutableStateOf(
+            brain.start(System.currentTimeMillis(), store.companionAnimal(), store.companionMode())
+        )
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000)
+            petState = brain.reduce(petState, com.barq.companion.core.Event.Tick, System.currentTimeMillis())
+        }
+    }
+    LaunchedEffect(gateBlock?.id) {
+        val ev = if (gateBlock != null) com.barq.companion.core.Event.WorkStarted else com.barq.companion.core.Event.WorkStopped
+        petState = brain.reduce(petState, ev, System.currentTimeMillis())
+    }
+    val petProp = when {
+        petState.mood == com.barq.companion.core.Mood.RESTING -> com.barq.companion.core.Prop.WATER
+        store.companionLaptop && (gateKind == com.barq.focus.data.BlockKind.STUDY || gateKind == com.barq.focus.data.BlockKind.COURSE) -> com.barq.companion.core.Prop.LAPTOP
+        else -> com.barq.companion.core.Prop.NONE
+    }
+
     fun launch(pkg: String) {
         if (onlyAllowed && pkg !in store.launcherApps() && pkg != ctx.packageName && !Apps.callRelated(pkg)) return
         ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
@@ -291,11 +323,12 @@ private fun LauncherHome() {
         )
     }
 
-    val scrim = remember {
+    val scrim = remember(gateColor) {
         Brush.verticalGradient(
-            0.0f to Color.Black.copy(alpha = 0.34f),
-            0.45f to Color.Black.copy(alpha = 0.24f),
-            1.0f to Color.Black.copy(alpha = 0.62f),
+            0.0f to Color(0xFF14161B).copy(alpha = 0.62f),
+            0.42f to gateColor.copy(alpha = 0.30f),
+            0.75f to Color(0xFF14161B).copy(alpha = 0.58f),
+            1.0f to Color(0xFF0E1014).copy(alpha = 0.78f),
         )
     }
     val labelShadow = remember {
@@ -332,7 +365,7 @@ private fun LauncherHome() {
         ) {
             Spacer(Modifier.height(14.dp))
 
-            // Clock + Date + Status Pill Header
+            // Clock + Date + pet + Status Pill Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -346,6 +379,16 @@ private fun LauncherHome() {
                     Text(
                         text = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(now)),
                         style = labelShadow.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.88f))
+                    )
+                }
+
+                if (store.companionPetOn) {
+                    com.barq.focus.ui.FocusPet(
+                        state = petState,
+                        sizeDp = store.companionSizeDp.coerceAtLeast(40),
+                        prop = petProp,
+                        modifier = Modifier.padding(end = 6.dp),
+                        onTap = { petState = brain.reduce(petState, com.barq.companion.core.Event.Tap, System.currentTimeMillis()) },
                     )
                 }
 
@@ -389,6 +432,20 @@ private fun LauncherHome() {
             }
 
             Spacer(Modifier.height(14.dp))
+
+            // The gate: colour of the block you are in, minutes left, what comes next
+            if (blocks.isNotEmpty()) {
+                com.barq.focus.ui.GateCard(
+                    blocks = blocks,
+                    nowMin = nowMin,
+                    todayIso = todayIso,
+                    dowBit = dowBit,
+                    lowEnergy = store.lowEnergyDefault,
+                    onClick = { openFocus("now") },
+                    ink = Color.White,
+                )
+                Spacer(Modifier.height(12.dp))
+            }
 
             // Active Timer & Today's Plate Widget Card
             if (activeCard != null || (store.launcherTasks && openTasks.isNotEmpty())) {
@@ -543,6 +600,37 @@ private fun LauncherHome() {
                                 onAppInfo = { openAppInfo(app.pkg) },
                                 onTogglePin = { togglePin(app.pkg) }
                             )
+                        }
+                    }
+                }
+            }
+
+            // Quick actions: one tap to the things you actually do from the launcher
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    Triple(Icons.Rounded.Timer, tr("Now"), "now"),
+                    Triple(Icons.Rounded.AutoStories, tr("Notes"), "notes"),
+                    Triple(Icons.Rounded.PlayArrow, tr("Music"), "music"),
+                    Triple(Icons.Rounded.Info, tr("Timetable"), "schedule"),
+                ).forEach { (icon, label, go) ->
+                    Surface(
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { openFocus(go) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF14161B).copy(alpha = 0.66f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Column(
+                            Modifier.padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(icon, contentDescription = label, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(18.dp))
+                            Text(label, color = Color.White.copy(alpha = 0.9f), fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                         }
                     }
                 }

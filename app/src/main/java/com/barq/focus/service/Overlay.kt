@@ -161,7 +161,12 @@ class Overlay private constructor(private val ctx: Context) {
     private fun palette(): Pal {
         val s = Store(ctx)
         // an applied design theme (Look & theme) wins over the accent and light/dark choices
-        ThemeJson.parseOrNull(s.themeJson)?.let { cfg ->
+        val cfg = when {
+            s.themeJson == com.barq.focus.ui.theme.AppTheme.CLASSIC_SENTINEL -> null
+            s.themeJson.isBlank() -> com.barq.focus.ui.theme.ThemePresets.DEFAULT
+            else -> ThemeJson.parseOrNull(s.themeJson) ?: com.barq.focus.ui.theme.ThemePresets.DEFAULT
+        }
+        cfg?.let { cfg ->
             val sysNight = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val c = cfg.palette(sysNight)
             return Pal(c.background, c.textPrimary, c.textSecondary, c.card, c.primary, ThemeJson.onColor(c.primary))
@@ -228,7 +233,12 @@ class Overlay private constructor(private val ctx: Context) {
         if (root != null || !Settings.canDrawOverlays(ctx)) return
 
         val pal = palette()
-        val theme = ThemeJson.parseOrNull(Store(ctx).themeJson)
+        val sJson = Store(ctx).themeJson
+        val theme = when {
+            sJson == com.barq.focus.ui.theme.AppTheme.CLASSIC_SENTINEL -> null
+            sJson.isBlank() -> com.barq.focus.ui.theme.ThemePresets.DEFAULT
+            else -> ThemeJson.parseOrNull(sJson) ?: com.barq.focus.ui.theme.ThemePresets.DEFAULT
+        }
         val gap = dp(10)
 
         val col = LinearLayout(ctx).apply {

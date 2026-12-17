@@ -102,7 +102,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
+fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}, onTimetable: () -> Unit = {}) {
     val ctx = LocalContext.current
     var rev by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { rev++; onPauseOrDispose {} }
@@ -166,6 +166,31 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
             Modifier.padding(pad).fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 720.dp).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            var adhdMode by remember { mutableStateOf(store.adhdMode) }
+            Group("focus_style", Icons.Default.Tune, "Focus style", if (adhdMode) "ADHD-friendly (gentle)" else "Standard (classic)") {
+                Text(tr("Choose how Focus starts and guides you."), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !adhdMode,
+                        onClick = { adhdMode = false; store.applyFocusMode(false) },
+                        label = { Text(tr("Standard (Classic)")) }
+                    )
+                    FilterChip(
+                        selected = adhdMode,
+                        onClick = { adhdMode = true; store.applyFocusMode(true) },
+                        label = { Text(tr("ADHD-friendly (Gentle)")) }
+                    )
+                }
+                Text(
+                    tr(
+                        if (adhdMode) "Opens on the Now screen, defaults to 2-minute low-energy starts, softens gates, and hides streak pressure."
+                        else "Opens on Home with subjects, treat bank, XP, streaks, and optional strict gates."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Group("perms", Icons.Default.Security, "Permissions", if (missing == 0) "All set" else trf("%d still needed", missing), missing > 0) {
                 PermRow("Usage access", "Needed to see which app is in front.", usage) {
                     ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -438,7 +463,90 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
                 }
             }
 
-            Group("companion", Icons.Default.Star, "Study companion", "Short kind lines on the gate and the timer") {
+            Group("companion", Icons.Default.Star, "Study companion", "Animal buddy, mode, and kind lines") {
+                var petOn by remember { mutableStateOf(store.companionPetOn) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("Show animal buddy"), Modifier.weight(1f))
+                    Switch(checked = petOn, onCheckedChange = { petOn = it; store.companionPetOn = it })
+                }
+                if (petOn) {
+                    var animal by remember { mutableStateOf(store.companionAnimal()) }
+                    var mode by remember { mutableStateOf(store.companionMode()) }
+                    com.barq.companion.compose.CompanionPicker(
+                        selectedAnimal = animal,
+                        selectedMode = mode,
+                        onSelectAnimal = { animal = it; store.companionAnimalName = it.name },
+                        onSelectMode = { mode = it; store.companionModeName = it.name },
+                    )
+                    var sizeDp by remember { mutableIntStateOf(store.companionSizeDp) }
+                    Text(tr("Pet size (small keeps the text readable)"), style = MaterialTheme.typography.bodyMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(40, 48, 64, 80, 96).forEach { s ->
+                            FilterChip(selected = sizeDp == s, onClick = { sizeDp = s; store.companionSizeDp = s }, label = { Text("$s") })
+                        }
+                    }
+                    // live preview, so the size choice is obvious before leaving the screen
+                    com.barq.focus.ui.FocusPet(
+                        state = com.barq.companion.core.CompanionState(
+                            animal = animal,
+                            mode = mode,
+                            mood = if (mode == com.barq.companion.core.CompanionMode.COZY_BREAK) com.barq.companion.core.Mood.SLEEPY else com.barq.companion.core.Mood.WORKING,
+                        ),
+                        sizeDp = sizeDp,
+                        prop = if (store.companionLaptop) com.barq.companion.core.Prop.LAPTOP else com.barq.companion.core.Prop.NONE,
+                    )
+                    var laptop by remember { mutableStateOf(store.companionLaptop) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("Works at a laptop"))
+                            Text(tr("During study and class blocks it types along beside you instead of holding a book."), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = laptop, onCheckedChange = { laptop = it; store.companionLaptop = it })
+                    }
+                }
+                var gateOn by remember { mutableStateOf(store.gateOn) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Timetable card on Now"))
+                        Text(tr("The colour of the block you are in, how long is left, and what comes next."), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = gateOn, onCheckedChange = { gateOn = it; store.gateOn = it })
+                }
+                var minimal by remember { mutableStateOf(store.nowMinimal) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Quiet Now screen"))
+                        Text(tr("Only the current block and the pet. Hide needs, reminders and switches."), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = minimal, onCheckedChange = { minimal = it; store.nowMinimal = it })
+                }
+                var gateNotify by remember { mutableStateOf(store.gateNotify) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Say when the colour changes"))
+                        Text(tr("One quiet notification when the timetable moves to the next block, so you can find your place again."), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = gateNotify, onCheckedChange = {
+                        gateNotify = it
+                        store.gateNotify = it
+                        if (!it) com.barq.focus.service.GateNotifier.cancel(ctx)
+                    })
+                }
+                var waterMin by remember { mutableIntStateOf(store.remindWaterMin) }
+                Text(tr("Water nudge every (minutes, 0 = off)"), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 30, 50, 90).forEach { m ->
+                        FilterChip(selected = waterMin == m, onClick = { waterMin = m; store.remindWaterMin = m }, label = { Text(if (m == 0) tr("Off") else "$m") })
+                    }
+                }
+                var stretchMin by remember { mutableIntStateOf(store.remindStretchMin) }
+                Text(tr("Stretch nudge after (minutes of study, 0 = off)"), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 30, 45, 60).forEach { m ->
+                        FilterChip(selected = stretchMin == m, onClick = { stretchMin = m; store.remindStretchMin = m }, label = { Text(if (m == 0) tr("Off") else "$m") })
+                    }
+                }
+                OutlinedButton(onClick = onTimetable) { Text(tr("Open my timetable")) }
                 var on by remember { mutableStateOf(store.supportOn) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("Show kind lines"), Modifier.weight(1f))
@@ -493,7 +601,34 @@ fun SetupScreen(store: Store, onBack: () -> Unit, onTour: () -> Unit = {}) {
                 }
             }
 
-            Group("look", Icons.Default.Palette, "Colour and theme", "App colour, light or dark") {
+            Group("look", Icons.Default.Palette, "Colour and theme", "Theme preset, app colour, light or dark") {
+                val activePreset = AppTheme.effective?.name
+                Text(tr("Theme"), fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.barq.focus.ui.theme.ThemePresets.ALL
+                        .sortedByDescending { it.name == "Lavender" }
+                        .forEach { preset ->
+                            FilterChip(
+                                selected = activePreset == preset.name,
+                                onClick = {
+                                    AppTheme.preview = null
+                                    AppTheme.saved = preset
+                                    store.themeJson = com.barq.focus.ui.theme.ThemeJson.toJson(preset)
+                                },
+                                label = { Text(preset.name, maxLines = 1, softWrap = false) }
+                            )
+                        }
+                    FilterChip(
+                        selected = activePreset == null,
+                        onClick = {
+                            AppTheme.preview = null
+                            AppTheme.saved = null
+                            store.themeJson = AppTheme.CLASSIC_SENTINEL
+                        },
+                        label = { Text(tr("Classic"), maxLines = 1, softWrap = false) }
+                    )
+                }
+
                 var showCustomAccent by remember { mutableStateOf(false) }
                 var hexInput by remember(showCustomAccent) {
                     mutableStateOf(

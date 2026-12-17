@@ -27,7 +27,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -56,14 +58,15 @@ import com.barq.focus.service.Perms
 import com.barq.focus.service.Notifier
 import com.barq.focus.ui.theme.CardSwatches
 
-private const val STEPS = 6
+private const val STEPS = 7
 
-/** First-run guide: language, how Focus works, permissions, your subjects, music/notification help, done. */
+/** First-run guide: language, focus style (Standard vs ADHD), how Focus works, permissions, your subjects, music/notification help, done. */
 @Composable
 fun OnboardingScreen(store: Store, onDone: () -> Unit) {
     val ctx = LocalContext.current
     var step by remember { mutableIntStateOf(0) }
     var rev by remember { mutableIntStateOf(0) }
+    var adhdMode by remember { mutableStateOf(store.adhdMode) }
     LifecycleResumeEffect(Unit) { rev++; onPauseOrDispose {} }
 
     fun finish() { store.onboarded = true; onDone() }
@@ -94,14 +97,38 @@ fun OnboardingScreen(store: Store, onDone: () -> Unit) {
                         }
                     }
                     1 -> {
-                        Text(tr("How it works"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                        Tip("1", tr("Plan"), tr("Make a card for each subject and add its tasks for today."))
-                        Tip("2", tr("Earn"), tr("Every task you finish adds minutes to your treat bank."))
-                        Tip("3", tr("Spend"), tr("Watch an episode or open YouTube with the minutes you earned. The gate asks why before an app opens."))
-                        Tip("4", tr("Stay in control"), tr("Focus counts Shorts and Reels and lets you leave with one tap."))
-                        Tip("5", tr("Keep notes"), tr("Notes with checklists, photos, files, voice recordings and links."))
+                        Text(tr("How does your brain work best?"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text(tr("Focus adapts how it starts and guides you. You can change this anytime in Settings."), style = MaterialTheme.typography.bodyMedium)
+                        StyleChoiceCard(
+                            title = tr("Standard (Classic)"),
+                            subtitle = tr("Plan subjects, earn treat minutes, track streaks and XP, and gate distracting apps."),
+                            selected = !adhdMode,
+                            onClick = { adhdMode = false; store.applyFocusMode(false) }
+                        )
+                        StyleChoiceCard(
+                            title = tr("ADHD-friendly (Gentle)"),
+                            subtitle = tr("Opens straight to What's Now, 2-minute low-energy starts, soft gates, and no streak shame."),
+                            selected = adhdMode,
+                            onClick = { adhdMode = true; store.applyFocusMode(true) }
+                        )
                     }
                     2 -> {
+                        Text(tr("How it works"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        if (adhdMode) {
+                            Tip("1", tr("Just Now"), tr("Open the app to see only what you are doing right now, in one calm colour."))
+                            Tip("2", tr("2-minute start"), tr("Low energy? Shrink any block to two minutes. Stopping after that is okay."))
+                            Tip("3", tr("Soft gate"), tr("Distracting apps pause gently to ask why, never to punish you."))
+                            Tip("4", tr("No shame"), tr("Missed days aren't punished. Streaks and strict locks stay off unless you want them."))
+                            Tip("5", tr("Keep notes"), tr("Park distracting thoughts in Notes so your head stays clear."))
+                        } else {
+                            Tip("1", tr("Plan"), tr("Make a card for each subject and add its tasks for today."))
+                            Tip("2", tr("Earn"), tr("Every task you finish adds minutes to your treat bank."))
+                            Tip("3", tr("Spend"), tr("Watch an episode or open YouTube with the minutes you earned. The gate asks why before an app opens."))
+                            Tip("4", tr("Stay in control"), tr("Focus counts Shorts and Reels and lets you leave with one tap."))
+                            Tip("5", tr("Keep notes"), tr("Notes with checklists, photos, files, voice recordings and links."))
+                        }
+                    }
+                    3 -> {
                         Text(tr("Permissions"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         Text(tr("Focus needs these to see which app is open and to show the gate. Nothing leaves your phone."), style = MaterialTheme.typography.bodyMedium)
                         val usage = remember(rev) { Perms.usage(ctx) }
@@ -122,15 +149,21 @@ fun OnboardingScreen(store: Store, onDone: () -> Unit) {
                         if (Build.VERSION.SDK_INT >= 33) PermRow("Notifications", "Lets the \"Focus is watching\" notice show.", notif) { ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
                         Text(tr("Come back here after each one. You can also do this later in Settings."), style = MaterialTheme.typography.bodyMedium)
                     }
-                    3 -> SubjectsStep(store)
-                    4 -> {
+                    4 -> SubjectsStep(store)
+                    5 -> {
                         Text(tr("Music and notifications"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         MusicCapsuleHelp()
                     }
                     else -> {
                         Text(tr("You're set"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                        Text(tr("Add tasks to a subject, finish them, then spend your treat. Widgets, games, notes and the Usage screen are all on the home screen menu."), style = MaterialTheme.typography.bodyLarge)
-                        Text(tr("You can replay this guide any time from Settings > About."), style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            tr(
+                                if (adhdMode) "You'll start on the Now screen so you always know what to do right now. Tap Back anytime to see your subjects, notes and tools."
+                                else "Add tasks to a subject, finish them, then spend your treat. Widgets, games, notes and the Usage screen are all on the home screen menu."
+                            ),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(tr("You can replay this guide or switch styles any time in Settings."), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -138,6 +171,25 @@ fun OnboardingScreen(store: Store, onDone: () -> Unit) {
                 TextButton(enabled = step > 0, onClick = { step-- }) { Text(tr("Back")) }
                 Button(onClick = { if (step >= STEPS - 1) finish() else step++ }) { Text(tr(if (step >= STEPS - 1) "Start" else "Next")) }
             }
+        }
+    }
+}
+
+@Composable
+private fun StyleChoiceCard(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
