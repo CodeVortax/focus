@@ -16,10 +16,10 @@ android {
         applicationId = "com.barq.focus"
         minSdk = 26
         targetSdk = 34
-        versionCode = 56
+        versionCode = 57
         buildConfigField("String", "LICENSE_ID", "\"AGPL-3.0-only\"")
         buildConfigField("String", "LICENSE_NAME", "\"GNU Affero General Public License v3.0 only\"")
-        versionName = "0.37.0-beta"
+        versionName = "0.38.0-beta"
     }
 
     // Release signing: put your key details in keystore.properties (git-ignored, see docs/guides/signing.md).
