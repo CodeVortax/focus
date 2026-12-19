@@ -130,10 +130,12 @@ object Music {
     @androidx.annotation.OptIn(UnstableApi::class)
     fun get(ctx: Context): ExoPlayer {
         player?.let { return it }
-        val p = ExoPlayer.Builder(ctx.applicationContext)
+        val p = ExoPlayer.Builder(ctx.applicationContext, seekingFactory(ctx.applicationContext))
             .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).setUsage(C.USAGE_MEDIA).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setSeekBackIncrementMs(10_000L)
+            .setSeekForwardIncrementMs(10_000L)
             .build()
         p.addListener(listener)
         val app = ctx.applicationContext
@@ -146,6 +148,24 @@ object Music {
         return p
     }
 
+    /**
+     * Every file is loaded as a [ProgressiveMediaSource] with `allowSeeksIfLengthUnknown`. Phone recordings — an `.amr`
+     * from the recorder, an `.3gp` voice note — often report length C.TIME_UNSET. Without this the player refuses to
+     * seek and starts the clip again from 0 whenever you press back/forward or drag the bar; with it, it reads to the
+     * end once to learn the length and then seeks normally. Formats that know their length are unaffected.
+     */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun seekingFactory(ctx: Context): androidx.media3.exoplayer.source.MediaSource.Factory {
+        val dataSource = androidx.media3.datasource.DefaultDataSource.Factory(ctx)
+        return androidx.media3.exoplayer.source.MediaSource.Factory { spec ->
+            @androidx.media3.common.util.UnstableApi
+            class Seeks : androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(dataSource) {
+                init { setAllowSeeksIfLengthUnknown(true) }
+            }
+            Seeks().createMediaSource(spec)
+        }
+    }
+
     fun item(s: Song): MediaItem = MediaItem.Builder()
         .setMediaId(s.id.toString()).setUri(s.uri)
         .setMediaMetadata(
@@ -156,6 +176,8 @@ object Music {
         if (list.isEmpty()) return
         com.barq.focus.data.NotePlayer.stop()          // one thing at a time
         val p = get(ctx)
+        // AMR has no real seek index; the seeking media source factory (and the length-unknown fallback) is what lets
+        // the player jump to a time instead of restarting the clip.
         p.setMediaItems(list.map { item(it) }, index.coerceIn(0, list.lastIndex), 0L)
         p.prepare()
         p.play()

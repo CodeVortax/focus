@@ -826,7 +826,13 @@ private fun NowPage(
     LaunchedEffect(Unit) {
         while (true) {
             val p = Music.player
-            if (p != null && drag == null) { pos = p.currentPosition; dur = p.duration.coerceAtLeast(0L) }
+            if (p != null && drag == null) {
+                pos = p.correctSeekPosition(p.currentPosition)
+                // a recording with no announced length still has one in MediaStore: use it so the bar is usable
+                val official = if (p.duration == androidx.media3.common.C.TIME_UNSET || p.duration <= 0L)
+                    (current?.durationMs ?: 0L) else p.duration
+                dur = official.coerceAtLeast(0L)
+            }
             delay(350)
         }
     }
@@ -978,7 +984,10 @@ private fun MiniNow(song: Song, fav: Boolean, compact: Boolean = false, onOpen: 
     var dur by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {
-            Music.player?.let { pos = it.currentPosition; dur = it.duration.coerceAtLeast(0L) }
+            Music.player?.let {
+                pos = it.correctSeekPosition(it.currentPosition)
+                dur = if (it.duration == androidx.media3.common.C.TIME_UNSET || it.duration <= 0L) song.durationMs else it.duration
+            }
             delay(500)
         }
     }

@@ -46,13 +46,24 @@ object NowLogic {
 
     /** Shared ARGB colour per kind so Now screen, block list, and exported PDF match. */
     fun colorInt(k: BlockKind): Int = when (k) {
-        BlockKind.SLEEP -> 0xFF3949AB.toInt()
-        BlockKind.SCREEN_FREE -> 0xFF00796B.toInt()
-        BlockKind.COURSE -> 0xFF1565C0.toInt()
-        BlockKind.STUDY -> 0xFF2E7D32.toInt()
-        BlockKind.OTHER -> 0xFF7B1FA2.toInt()
-        BlockKind.PHONE -> 0xFFE65100.toInt()
-        BlockKind.UNKNOWN -> 0xFF455A64.toInt()
+        BlockKind.SLEEP -> 0xFF1B2A5C.toInt()        // deep navy, like the printed table
+        BlockKind.SCREEN_FREE -> 0xFF1E9E63.toInt()  // green: rest, meals, routine
+        BlockKind.COURSE -> 0xFF2F6FED.toInt()       // blue: classes
+        BlockKind.STUDY -> 0xFF7B5CC4.toInt()        // purple: study blocks
+        BlockKind.OTHER -> 0xFFF59E0B.toInt()        // amber: free activity, decide later
+        BlockKind.PHONE -> 0xFFD6336C.toInt()        // pink: phone time, a reward
+        BlockKind.UNKNOWN -> 0xFF6B7280.toInt()      // grey
+    }
+
+    /** Softer version of a kind's colour, for cards that carry dark text. */
+    fun colorSoft(k: BlockKind): Int = when (k) {
+        BlockKind.SLEEP -> 0xFFDCE8FD.toInt()
+        BlockKind.SCREEN_FREE -> 0xFFD6F2E3.toInt()
+        BlockKind.COURSE -> 0xFFDCE8FD.toInt()
+        BlockKind.STUDY -> 0xFFE6DDF7.toInt()
+        BlockKind.OTHER -> 0xFFFDEBC8.toInt()
+        BlockKind.PHONE -> 0xFFFBD3E2.toInt()
+        BlockKind.UNKNOWN -> 0xFFE5E7EB.toInt()
     }
 
     fun kindLabel(k: BlockKind): String = when (k) {
