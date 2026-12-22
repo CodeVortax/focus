@@ -151,23 +151,18 @@ object Music {
     /**
      * The player's media-source factory. Recordings (`.amr` from a voice recorder, `.3gp`) often come back from the
      * media store with no length, and ExoPlayer marks anything without a length "unseekable" — which is the symptom
-     * of "back 10 s restarts from 0". [SizedMediaSourceFactory] hands the player the size it already knows so AMR's
+     * of "back 10 s restarts from 0". [SeekingMediaSourceFactory] hands the player the size it already knows so AMR's
      * constant-bitrate seek map can be built. Files that report a length themselves are untouched.
      */
     @androidx.annotation.OptIn(UnstableApi::class)
-    private fun seekingFactory(ctx: Context): androidx.media3.exoplayer.source.MediaSource.Factory {
-        val delegate: androidx.media3.exoplayer.source.MediaSource.Factory =
-            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
-                androidx.media3.datasource.DefaultDataSource.Factory(ctx)
-            )
-        return SizedMediaSourceFactory(delegate) { uri ->
+    private fun seekingFactory(ctx: Context): androidx.media3.exoplayer.source.MediaSource.Factory =
+        SeekingMediaSourceFactory(ctx) { uri ->
             runCatching {
                 ctx.contentResolver.query(
                     uri, arrayOf(android.provider.MediaStore.Audio.Media.SIZE), null, null, null
                 )?.use { c -> if (c.moveToFirst()) c.getLong(0) else 0L } ?: 0L
             }.getOrDefault(0L)
         }
-    }
 
     fun item(s: Song): MediaItem = MediaItem.Builder()
         .setMediaId(s.id.toString()).setUri(s.uri)
