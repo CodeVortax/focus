@@ -51,7 +51,7 @@ internal class SizedDataSource(
     override fun open(dataSpec: DataSpec): Long {
         transferStarted(dataSpec)
         val reported = upstream.open(dataSpec)
-        if (reported != C.LENGTH_UNSET || size <= 0L) return reported
+        if (reported != C.LENGTH_UNSET.toLong() || size <= 0L) return reported
         // remaining bytes, like FileDataSource does
         return (size - dataSpec.position).coerceAtLeast(0L)
     }
