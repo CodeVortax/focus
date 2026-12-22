@@ -19,8 +19,8 @@
 
 package com.barq.focus.service
 
-import android.content.Context
 import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.MediaSource
 
@@ -51,15 +51,19 @@ internal class SizedMediaSourceFactory(
         loadErrorHandlingPolicy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy,
     ): MediaSource.Factory = apply { delegate.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy) }
 
-    override fun createMediaSource(mediaItem: androidx.media3.common.MediaItem): MediaSource {
-        val uri = mediaItem.localConfiguration?.uri
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val local = mediaItem.localConfiguration
+        val uri = local?.uri
         val size = uri?.let(bytes) ?: 0L
-        // MediaItem.Builder.setUri(Uri, Long) is the documented way to pass a known byte length to the player.
+        // MediaItem.Builder.setUri(Uri, long) is the documented way to pass a known byte length to the player.
         val withLength = if (size > 0L && uri != null) {
-            val built = mediaItem.buildUpon()
+            val b = MediaItem.Builder()
+                .setMediaId(mediaItem.mediaId)
                 .setUri(uri, size)
-                .build()
-            if (built.localConfiguration != null) built else mediaItem
+                .setMimeType(local?.mimeType)
+                .setMediaMetadata(mediaItem.mediaMetadata)
+            if (mediaItem.requestMetadata.mediaUri != null) b.setRequestMetadata(mediaItem.requestMetadata)
+            b.build()
         } else {
             mediaItem
         }
