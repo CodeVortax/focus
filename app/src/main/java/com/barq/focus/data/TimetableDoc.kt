@@ -174,7 +174,7 @@ data class TimetableDoc(
     /** The row the clock is on now, for the "do only this row" rule. */
     fun rowAt(code: String, nowMin: Int): TimetableRow? = day(code)?.rows?.firstOrNull { it.contains(nowMin) }
 
-    fun totalMinutes: Int get() = days.sumOf { d -> d.rows.sumOf { it.minutes } }
+    val totalMinutes: Int get() = days.sumOf { d -> d.rows.sumOf { it.minutes } }
 }
 
 /** Small text helpers shared by the parser, the screen and the export. */
