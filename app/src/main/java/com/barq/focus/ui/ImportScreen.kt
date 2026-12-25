@@ -48,7 +48,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ImportScreen(onBack: () -> Unit) {
+fun ImportScreen(onBack: () -> Unit, onOpenTimetable: () -> Unit = {}) {
     val ctx = LocalContext.current
     var text by remember { mutableStateOf("") }
     var result by remember { mutableStateOf("") }
@@ -134,6 +134,17 @@ fun ImportScreen(onBack: () -> Unit) {
                 OutlinedButton(onClick = { saveFoc("focus-notes", NotesDb.get(ctx).exportJson()) }) { Text(tr("Notes .foc")) }
                 OutlinedButton(onClick = { saveFoc("focus-language", Foc.langTemplate()) }) { Text(tr("Language template")) }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = Foc.storedTimetable(ctx) != null,
+                    onClick = { saveFoc("focus-timetable", Foc.exportTimetable(ctx)) }
+                ) { Text(tr("Timetable .foc")) }
+                OutlinedButton(onClick = { onOpenTimetable() }) { Text(tr("Open my timetable")) }
+            }
+            Text(
+                tr("The timetable section is only written when you imported one, and it carries today's ticks. A .foc without it opens exactly as before."),
+                style = MaterialTheme.typography.bodyMedium
+            )
             Text(
                 tr("Language template: give it to an AI to translate the values, then import the result to add that language."),
                 style = MaterialTheme.typography.bodyMedium

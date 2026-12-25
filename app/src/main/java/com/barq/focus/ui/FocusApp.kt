@@ -202,7 +202,7 @@ fun FocusApp() {
                             onBack = back
                         )
                         "pdf" -> d.pdf?.let { PdfReaderScreen(store, it) { pop() } }
-                        "import" -> ImportScreen(back)
+                        "import" -> ImportScreen(back, onOpenTimetable = { push("timetable") })
                         "music" -> MusicScreen(store, back)
                         "projects" -> ProjectsScreen(store, back)
                         "piggy" -> PiggyScreen(store, back)
@@ -210,6 +210,7 @@ fun FocusApp() {
                         "trophies" -> TrophiesScreen(store, back)
                         "log" -> LogScreen(db, back)
                         "schedule" -> ScheduleScreen(store, back)
+                        "timetable" -> TimetableScreen(store, back, onImport = { push("import") })
                         "now" -> NowScreen(store, back, onOpenBlocks = { push("schedule") })
                         "calendar" -> CalendarScreen(store, back, onOpenSubject = { open(it) })
                         "events" -> EventsScreen(back)

@@ -859,6 +859,49 @@ class Store(ctx: Context) {
         get() = p.getBoolean("gate_notify", true)
         set(v) { p.edit().putBoolean("gate_notify", v).apply() }
 
+    // ---- the daily timetable from a .foc file, and its checklist ----
+    /** The last timetable imported from a .foc, kept as the exact JSON that was read. Empty = no timetable section. */
+    var timetableJson: String
+        get() = p.getString("timetable_json", "") ?: ""
+        set(v) { p.edit().putString("timetable_json", v).apply() }
+
+    /** Ticks for one Focus date, as row ids ("SAT-3"). They are wiped when the date changes, by design. */
+    fun timetableTicks(dateIso: String): Set<String> {
+        val s = p.getString("timetable_ticks", "") ?: ""
+        if (s.isEmpty()) return emptySet()
+        val o = try { JSONObject(s) } catch (_: Exception) { return emptySet() }
+        val a = o.optJSONArray(dateIso) ?: return emptySet()
+        return (0 until a.length()).mapNotNull { a.optString(it).takeIf { k -> k.isNotBlank() } }.toSet()
+    }
+
+    fun setTimetableTicks(dateIso: String, ids: Set<String>) {
+        val o = try { JSONObject(p.getString("timetable_ticks", "") ?: "{}") } catch (_: Exception) { JSONObject() }
+        if (ids.isEmpty()) o.remove(dateIso) else o.put(dateIso, JSONArray(ids.toList()))
+        // keep the last fortnight only, so this never grows without end
+        val keys = o.keys().asSequence().toList().sortedDescending()
+        keys.drop(14).forEach { o.remove(it) }
+        p.edit().putString("timetable_ticks", o.toString()).apply()
+    }
+
+    /** All stored ticks, for the .foc export. */
+    fun allTimetableTicks(): Map<String, Set<String>> {
+        val o = try { JSONObject(p.getString("timetable_ticks", "") ?: "{}") } catch (_: Exception) { return emptyMap() }
+        val out = HashMap<String, Set<String>>()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val d = keys.next()
+            val a = o.optJSONArray(d) ?: continue
+            out[d] = (0 until a.length()).mapNotNull { a.optString(it).takeIf { k -> k.isNotBlank() } }.toSet()
+        }
+        return out
+    }
+
+    /** Merge ticks that came inside a .foc file. Never removes a tick you already made today. */
+    fun mergeTimetableTicks(imported: Map<String, Set<String>>) {
+        if (imported.isEmpty()) return
+        imported.forEach { (d, ids) -> if (ids.isNotEmpty()) setTimetableTicks(d, timetableTicks(d) + ids) }
+    }
+
     // ---- hidden developer options (tap the version 7 times) ----
     var devOptions: Boolean
         get() = p.getBoolean("dev_options", false)

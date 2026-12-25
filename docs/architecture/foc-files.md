@@ -24,8 +24,51 @@ The `"focus"` key picks the kind:
 | `"config"` | Settings: gated apps, `blocks`, language |
 | `"notes"` | Notes (a file with `"app": "focus-notes"` is accepted too) |
 | `"lang"` | A [language pack](i18n.md#language-packs) |
+| `"timetable"` | A daily timetable with a checklist (below) |
 
 All `v1` payloads remain 100% compatible with `v2`.
+
+### Timetable with a checklist (`v1` inside the same container)
+
+A new kind, not a new file type: the same `.foc`/`.fcs` container, the same `"focus"` header. It is also accepted as an
+optional `"timetable"` object inside `"today"` and `"plan"`, so one file can carry both. **A file without the section is
+never read**, so every existing `.foc` opens exactly as before.
+
+```json
+{
+  "focus": "timetable",
+  "v": 1,
+  "days": [
+    {
+      "day": "SAT",
+      "classes": ["Chemistry", "Biology", "Geology"],
+      "load": "heavy",
+      "minimum": "Minimum version today: class, one study row, sleep.",
+      "rows": [
+        { "id": "SAT-0", "from": "07:00", "to": "08:00", "title": "Wake up", "note": "Water first", "kind": "rest" },
+        { "id": "SAT-1", "from": "10:00", "to": "12:00", "title": "Chemistry", "kind": "course" },
+        { "id": "SAT-2", "from": "18:30", "to": "21:00", "title": "Evening study", "kind": "study", "prayer": "Maghrib" },
+        { "id": "SAT-3", "from": "22:00", "to": "07:00", "title": "Sleep", "kind": "sleep" }
+      ]
+    }
+  ],
+  "prayers": [ { "day": "SAT", "label": "Asr", "from": "15:30", "to": "15:50" } ],
+  "ticks": { "2026-12-22": ["SAT-0", "SAT-1"] }
+}
+```
+
+- **Days** are `SAT`…`FRI` (Saturday first). English codes, full names and Arabic names (`السبت`, `الأحد`, `الجمعة`…) are all
+  understood; `"days"` may also be an object keyed by day, and `"rows"` may be flat with a `"day"` on each row.
+- **`kind`** picks the colours: `course`, `study`, `rest` (meals and screen-free), `travel`, `phone_check`,
+  `phone_reward`, `free`, `medication`, `sleep`, `other`. Omitted → guessed from the title.
+- **`load`** is `heavy` / `medium` / `light` and only describes the day.
+- **`prayer`** on a row (or an entry in `prayers`) draws the thin teal strip beside the time column.
+- **`study`** rows are shown with the 30-minute study, 10-minute break pattern.
+- **`ticks`** are checklist ticks keyed by date. They are kept for the last fortnight, merged when a file is imported
+  (a tick you already made is never removed), and written back by the export. Ticks are per day by design, so each new
+  day starts clean.
+- Ids are generated as `DAY-index` when a file has none, so ticks stay stable across re-imports of the same file.
+- A row without a start time or without a title is skipped, never fatal: the rest of the file still loads.
 
 ### Today (`v2`)
 
@@ -174,10 +217,13 @@ Open **Import / Export (.foc)** and press **Copy AI prompt** — the built-in `v
 
 ## Exporting
 
-Under **Export**: **Today .foc**, **Plan .foc**, **Config .foc**, **Notes .foc** and **Language template**.
+Under **Export**: **Today .foc**, **Plan .foc**, **Config .foc**, **Notes .foc**, **Language template** and **Timetable .foc**.
+`Today` and `Plan` also carry a `"timetable"` object when one was imported, so a single backup file brings both.
 
 ## Source
 
-- `data/Foc.kt`: `sniffBytes`, `kindOfText`, `parsePlanJson`, `parseTodaySubjects`, `parseHabitAnchors`, `dedupeUpsertBlocks`, `parseClearSpec`, `parseMutations`, `applyText`, `applyUri`, `exportToday`, `exportPlan`, `aiPrompt`.
+- `data/Foc.kt`: `sniffBytes`, `kindOfText`, `parsePlanJson`, `parseTodaySubjects`, `parseHabitAnchors`, `dedupeUpsertBlocks`, `parseClearSpec`, `parseMutations`, `applyText`, `applyUri`, `applyTimetable`, `storedTimetable`, `exportTimetable`, `exportToday`, `exportPlan`, `aiPrompt`.
+- `data/TimetableDoc.kt`: the timetable section — `TimetableParser.parse` / `write` / `parseTicks`, `TimetableDoc`, `TimetableDay`, `TimetableRow`, `TimetableKind` (colours), `TimetableText` (day names, time parsing).
+- `ui/TimetableScreen.kt`: the day pages, the week-at-a-glance page and the checklist.
 - `data/NotesDb.kt`: `NotesParser.noteFromJson` dual-schema note JSON parser.
 - `data/PlannerDb.kt`, `data/PlannerLogic.kt`, `data/PlannerEngine.kt`: Room storage, Daily Path timeline, Backlog smart rollover, and One-Task Plate coordination.

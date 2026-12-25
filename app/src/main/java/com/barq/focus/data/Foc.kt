@@ -35,10 +35,10 @@ import org.json.JSONObject
 /**
  * .foc / .fcs v2: one container, the HEADER decides what it is.
  *  - binary header: video/audio -> treat card, %PDF -> library
- *  - JSON with {"focus": "today" | "plan" | "config" | "notes" | "lang"} -> applied accordingly
+ *  - JSON with {"focus": "today" | "plan" | "config" | "notes" | "lang" | "timetable"} -> applied accordingly
  */
 object Foc {
-    enum class Kind { TODAY, PLAN, CONFIG, NOTES, LANG, MEDIA, PDF, UNKNOWN }
+    enum class Kind { TODAY, PLAN, CONFIG, NOTES, LANG, TIMETABLE, MEDIA, PDF, UNKNOWN }
 
     private val PALETTE = listOf(0xFF00E5FF, 0xFF34A853, 0xFF4285F4, 0xFFB388FF).map { it.toInt() }
 
@@ -114,6 +114,7 @@ object Foc {
                 "config" -> Kind.CONFIG
                 "notes" -> Kind.NOTES
                 "lang" -> Kind.LANG
+                "timetable" -> Kind.TIMETABLE
                 else -> if (o.optString("app") == "focus-notes") Kind.NOTES else Kind.UNKNOWN
             }
         } catch (_: Exception) { Kind.UNKNOWN }
@@ -336,7 +337,8 @@ object Foc {
                 Kind.CONFIG -> applyConfig(ctx, JSONObject(text))
                 Kind.NOTES -> trf("Imported %d notes", NotesDb.get(ctx).importJson(text))
                 Kind.LANG -> applyLang(ctx, JSONObject(text))
-                else -> tr("Not a Focus file. It must be JSON with a \"focus\" header (today, plan, config, notes or lang).")
+                Kind.TIMETABLE -> applyTimetable(ctx, JSONObject(text))
+                else -> tr("Not a Focus file. It must be JSON with a \"focus\" header (today, plan, config, notes, lang or timetable).")
             }
         } catch (e: Exception) {
             trf("Could not read it: %s", e.message ?: "?")
@@ -728,6 +730,15 @@ object Foc {
                 notes++
             }
         }
+        // optional timetable section: absent in every older file, so nothing changes for them
+        o.optJSONObject("timetable")?.let { t ->
+            val doc = TimetableParser.parse(t)
+            if (!doc.isEmpty) {
+                Store(ctx).timetableJson = TimetableParser.write(doc, TimetableParser.parseTicks(t)).toString()
+                Store(ctx).mergeTimetableTicks(TimetableParser.parseTicks(t))
+            }
+        }
+
         return when {
             mutationsApplied > 0 && parsedSubjects.isEmpty() ->
                 trf("Applied %d schedule updates and %d blocks", mutationsApplied, blocks)
@@ -827,13 +838,24 @@ object Foc {
         val allSubjects = (parsed.recurring.map { it.subject } + parsed.scheduled.map { it.subject }).distinct()
         PlannerEngine.ensureCardsForSubjects(ctx, allSubjects)
 
+        // optional: the same file may also carry a timetable section (older files simply do not have one)
+        var timetable = ""
+        o.optJSONObject("timetable")?.let { t ->
+            val doc = TimetableParser.parse(t)
+            if (!doc.isEmpty) {
+                Store(ctx).timetableJson = TimetableParser.write(doc, TimetableParser.parseTicks(t)).toString()
+                Store(ctx).mergeTimetableTicks(TimetableParser.parseTicks(t))
+                timetable = " " + trf("Timetable: %d days.", doc.days.size)
+            }
+        }
+
         return if (mutationsApplied > 0 && insertedRules == 0 && insertedScheduled == 0) {
-            trf("Applied %d schedule updates and %d blocks", mutationsApplied, blocks)
+            trf("Applied %d schedule updates and %d blocks", mutationsApplied, blocks) + timetable
         } else {
             trf(
                 "Imported plan: %d recurring rules, %d scheduled tasks, %d blocks",
                 insertedRules, insertedScheduled, blocks
-            )
+            ) + timetable
         }
     }
 
@@ -864,6 +886,37 @@ object Foc {
         Store(ctx).saveLangPack(code, o.toString())
         I18n.apply(ctx, code)
         return trf("Language added and selected: %s", o.optString("name", code))
+    }
+
+    /**
+     * The timetable section. It is only read when it is actually there, so a .foc file without one changes nothing.
+     * The document is stored as the exact JSON that was read (so it can be exported again unchanged), and any ticks
+     * the file carries are merged into today's checklist instead of replacing it.
+     */
+    fun applyTimetable(ctx: Context, o: JSONObject): String {
+        val doc = TimetableParser.parse(o)
+        if (doc.isEmpty) return tr("That timetable has no rows to show, so nothing was changed.")
+        val store = Store(ctx)
+        store.timetableJson = TimetableParser.write(doc, TimetableParser.parseTicks(o)).toString()
+        store.mergeTimetableTicks(TimetableParser.parseTicks(o))
+        val days = doc.days.size
+        return trf("Timetable saved: %d days, %d rows.", days, doc.rowCount)
+    }
+
+    /** Reads the stored timetable, or null when no timetable was ever imported. */
+    fun storedTimetable(ctx: Context): TimetableDoc? {
+        val json = Store(ctx).timetableJson
+        if (json.isBlank()) return null
+        return try { TimetableParser.parse(JSONObject(json)).takeUnless { it.isEmpty } } catch (_: Exception) { null }
+    }
+
+    /**
+     * The timetable as a `.foc` file. A `"focus": "today"` or `"focus": "plan"` file may also carry a `"timetable"`
+     * key, so the same section can travel inside the kinds that already existed.
+     */
+    fun exportTimetable(ctx: Context): String {
+        val doc = storedTimetable(ctx) ?: return TimetableParser.write(TimetableDoc(), emptyMap()).toString(2)
+        return TimetableParser.write(doc, Store(ctx).allTimetableTicks()).toString(2)
     }
 
     // ---------------------------------------------------------------- export
@@ -904,6 +957,8 @@ object Foc {
             .put("subjects", subs)
             .put("blocks", blocksJson(store))
         if (anchors.length() > 0) root.put("habit_anchors", anchors)
+        // carried along only when a timetable was imported; old files never had this key
+        storedTimetable(ctx)?.let { root.put("timetable", TimetableParser.write(it, store.allTimetableTicks())) }
         return root.toString(2)
     }
 
@@ -950,6 +1005,8 @@ object Foc {
             .put("scheduled", schArr)
             .put("blocks", blocksJson(store))
         if (freeArr.length() > 0) root.put("free_days", freeArr)
+        // carried along only when a timetable was imported
+        storedTimetable(ctx)?.let { root.put("timetable", TimetableParser.write(it, store.allTimetableTicks())) }
         return root.toString(2)
     }
 

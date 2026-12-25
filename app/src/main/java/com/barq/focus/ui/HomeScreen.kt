@@ -74,6 +74,7 @@ import androidx.compose.material.icons.filled.Casino
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.EventNote
 import com.barq.focus.data.Weekly
 import com.barq.focus.data.dayItems
 import androidx.compose.material.icons.filled.History
@@ -656,6 +657,7 @@ private fun HomeMenuPanel(side: Int, onDismiss: () -> Unit, go: (String) -> Unit
         Triple("log", Icons.Default.History, "Log"),
         Triple("events", Icons.Default.Event, "Events & meetings"),
         Triple("schedule", Icons.Default.Schedule, "Not-free blocks"),
+        Triple("timetable", Icons.Default.EventNote, "My timetable"),
         Triple("launcher", Icons.Default.Home, "Study launcher"),
         Triple("import", Icons.Default.Add, "Import / Export (.foc)"),
         Triple("theme", Icons.Default.Palette, "Look & theme"),
