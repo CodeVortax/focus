@@ -24,6 +24,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
@@ -56,6 +59,7 @@ import com.barq.focus.data.NotesDb
 import com.barq.focus.data.NowLogic
 import com.barq.focus.data.PlannerLogic
 import com.barq.focus.data.Store
+import com.barq.focus.data.TimetableText
 import com.barq.focus.data.TimetableBrain
 import com.barq.focus.data.tr
 import com.barq.focus.data.trf
@@ -80,7 +84,12 @@ private val BASIC_NEEDS = listOf(
  * off the screen; it works at a laptop during study blocks and holds a glass of water when the drink reminder fires.
  */
 @Composable
-fun NowScreen(store: Store, onBack: () -> Unit, onOpenBlocks: () -> Unit) {
+fun NowScreen(
+    store: Store,
+    onBack: () -> Unit,
+    onOpenBlocks: () -> Unit,
+    onOpenTimetable: () -> Unit = onOpenBlocks,
+) {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(15_000); tick++ } }
@@ -265,6 +274,67 @@ fun NowScreen(store: Store, onBack: () -> Unit, onOpenBlocks: () -> Unit) {
             }
         }
 
+        // Today's row from the imported .foc timetable: the one the clock is on, with its tick box.
+        val timetable = remember(todayIso) { com.barq.focus.data.Foc.storedTimetable(ctx) }
+        if (timetable != null) {
+            var ticks by remember(todayIso) { mutableStateOf(store.timetableTicks(todayIso)) }
+            val todayRow = timetable.rowAt(TimetableText.codeForDowBit(dow), nowMin)
+            val day = timetable.dayForDowBit(dow)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ink.copy(alpha = 0.14f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(8.dp).clip(CircleShape)
+                            .background(todayRow?.let { Color(it.kind.strip) } ?: ink.copy(alpha = 0.5f))
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        todayRow?.let { it.kind.key.replace('_', ' ') } ?: tr("Free"),
+                        color = ink.copy(alpha = 0.75f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        todayRow?.timeText ?: (day?.rows?.firstOrNull()?.timeText ?: ""),
+                        color = ink.copy(alpha = 0.7f), fontSize = 11.sp
+                    )
+                }
+                Text(
+                    todayRow?.title ?: day?.minimumLine ?: tr("Nothing planned right now"),
+                    color = ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 20.sp
+                )
+                if (todayRow != null) {
+                    val ticked = todayRow.id in ticks
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            todayRow.durationText + (if (ticked) "  ·  " + tr("done") else ""),
+                            color = ink.copy(alpha = 0.75f), fontSize = 12.sp, modifier = Modifier.weight(1f)
+                        )
+                        SoftPill(
+                            if (ticked) tr("Ticked") else tr("Tick"),
+                            ink,
+                            ink.copy(alpha = if (ticked) 0.34f else 0.20f),
+                            {
+                                val id = todayRow.id
+                                ticks = if (id in ticks) ticks - id else ticks + id
+                                store.setTimetableTicks(todayIso, ticks)
+                            },
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        SoftPill(tr("Open"), ink, ink.copy(alpha = 0.20f), onOpenTimetable)
+                    }
+                } else {
+                    SoftPill(tr("Open timetable"), ink, ink.copy(alpha = 0.20f), onOpenTimetable)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
         if (store.gateOn) {
             GateCard(
                 blocks = blocks,
@@ -329,7 +399,7 @@ fun NowScreen(store: Store, onBack: () -> Unit, onOpenBlocks: () -> Unit) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SoftPill(tr("Park thought"), ink, ink.copy(alpha = 0.14f), { showPark = true })
-                SoftPill(tr("Timetable"), ink, ink.copy(alpha = 0.14f), onOpenBlocks)
+                SoftPill(tr("Timetable"), ink, ink.copy(alpha = 0.14f), onOpenTimetable)
                 // one tap from "this is the colour" to a running timer on the matching subject
                 val match = remember(current?.name, blocks.size) {
                     val wanted = current?.name?.trim()?.lowercase() ?: return@remember null

@@ -211,7 +211,12 @@ fun FocusApp() {
                         "log" -> LogScreen(db, back)
                         "schedule" -> ScheduleScreen(store, back)
                         "timetable" -> TimetableScreen(store, back, onImport = { push("import") })
-                        "now" -> NowScreen(store, back, onOpenBlocks = { push("schedule") })
+                        "now" -> NowScreen(
+                            store,
+                            back,
+                            onOpenBlocks = { push("schedule") },
+                            onOpenTimetable = { push("timetable") },
+                        )
                         "calendar" -> CalendarScreen(store, back, onOpenSubject = { open(it) })
                         "events" -> EventsScreen(back)
                         "launcher" -> LauncherScreen(store, back)
